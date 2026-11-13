@@ -214,7 +214,7 @@ export class MiruroProvider implements StreamingProvider {
       title: data.title || '',
       synonyms: data.synonyms || [],
       image: data.image || '',
-      cover: data.cover,
+      cover: data.cover || '',
       description: data.description || '',
       type: data.type || '',
       status: data.status || '',

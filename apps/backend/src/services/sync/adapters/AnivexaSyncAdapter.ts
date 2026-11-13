@@ -1,8 +1,12 @@
 import { providerRegistry } from '../../streaming';
 import type { SyncAdapter, SyncAnimeMeta, SyncEpisode } from './SyncAdapter';
-import type { ProviderDetail, EpisodeInfo, ProviderSearchResult } from '../../streaming/Provider';
+import type {
+  ProviderDetail,
+  EpisodeInfo,
+  ProviderSearchResult,
+} from '../../streaming/Provider';
 
-export class AnivexaSyncAdapter {
+export class AnivexaSyncAdapter implements SyncAdapter {
   readonly providerId = 'anivexa';
   readonly providerName = 'Anivexa';
 
@@ -26,13 +30,13 @@ export class AnivexaSyncAdapter {
         for (const result of response) {
           catalog.push({
             providerAnimeId: result.id,
-            title: result.title,
-            synonyms: [], // ProviderSearchResult doesn't have synonyms
-            image: result.image,
-            type: result.type,
+            title: result.title ?? '',
+            synonyms: [],
+            image: result.image ?? '',
+            type: result.type ?? 'TV',
             status: result.status ?? 'unknown',
-            episodeCount: result.episodes,
-            genres: [], // ProviderSearchResult doesn't have genres
+            episodeCount: result.episodes ?? 0,
+            genres: [],
           });
         }
 
@@ -52,18 +56,21 @@ export class AnivexaSyncAdapter {
 
       return {
         providerAnimeId: detail.id,
-        title: detail.title,
+        title: detail.title ?? '',
         synonyms: detail.synonyms || [],
-        image: detail.image,
-        type: detail.type,
-        status: detail.status,
-        episodeCount: detail.episodes,
+        image: detail.image ?? '',
+        type: detail.type ?? 'TV',
+        status: detail.status ?? 'unknown',
+        episodeCount: detail.episodes ?? 0,
         season: detail.season,
         year: detail.year,
         genres: detail.genres || [],
       };
     } catch (error) {
-      console.warn(`[${this.providerId}] Failed to fetch anime meta for ${providerAnimeId}:`, error);
+      console.warn(
+        `[${this.providerId}] Failed to fetch anime meta for ${providerAnimeId}:`,
+        error
+      );
       return null;
     }
   }
@@ -74,8 +81,8 @@ export class AnivexaSyncAdapter {
       const detail = await provider.getAnimeInfo(providerAnimeId);
 
       return detail.episodesList
-        .filter(ep => ep.number != null)
-        .map(ep => ({
+        .filter((ep) => ep.number != null)
+        .map((ep) => ({
           providerEpisodeId: String(ep.id),
           number: ep.number,
           title: ep.title,
@@ -84,7 +91,10 @@ export class AnivexaSyncAdapter {
           airDate: undefined,
         }));
     } catch (error) {
-      console.warn(`[${this.providerId}] Failed to fetch episode list for ${providerAnimeId}:`, error);
+      console.warn(
+        `[${this.providerId}] Failed to fetch episode list for ${providerAnimeId}:`,
+        error
+      );
       return [];
     }
   }

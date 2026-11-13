@@ -8,7 +8,13 @@ const CONFIDENCE_THRESHOLD = parseFloat(
   String(env.PROVIDER_MAPPING_CONFIDENCE_THRESHOLD || '0.85')
 );
 
-const OVERRIDE_MAP: Record<number, { providerId: string; providerName: string }> = {};
+const OVERRIDE_MAP: Record<
+  number,
+  { providerId: string; providerName: string }
+> = {};
+
+// Providers that accept AniList IDs directly (no title-search scoring required).
+const DIRECT_RESOLVE_PROVIDERS = new Set(['anivexa']);
 
 interface AniListMediaForMapping {
   title: { romaji: string; english?: string; native: string };
@@ -21,7 +27,13 @@ interface AniListMediaForMapping {
 
 function calculateScore(
   anilist: AniListMediaForMapping,
-  provider: { title: string; year?: number; type?: string; episodes?: number; season?: string }
+  provider: {
+    title: string;
+    year?: number;
+    type?: string;
+    episodes?: number;
+    season?: string;
+  }
 ): number {
   let score = 0;
 
@@ -30,18 +42,23 @@ function calculateScore(
     anilist.title.english,
     anilist.title.native,
     ...anilist.synonyms,
-  ].filter((t): t is string => Boolean(t)).map(t => t.toLowerCase().trim());
+  ]
+    .filter((t): t is string => Boolean(t))
+    .map((t) => t.toLowerCase().trim());
 
   const providerTitle = provider.title.toLowerCase().trim();
 
-  if (anilistTitles.length === 0) {
-    return 0.1;
-  }
+  if (anilistTitles.length === 0) return 0.1;
 
   const firstTitle = anilistTitles[0];
-  score = firstTitle === providerTitle ? 0.4 : stringSimilarity(providerTitle, firstTitle) * 0.3;
+  score =
+    firstTitle === providerTitle
+      ? 0.4
+      : stringSimilarity(providerTitle, firstTitle) * 0.3;
 
-  score += anilist.synonyms.some((s: string) => s.toLowerCase() === providerTitle) ? 0.3 : 0;
+  score += anilist.synonyms.some((s) => s.toLowerCase() === providerTitle)
+    ? 0.3
+    : 0;
 
   if (anilist.seasonYear && provider.year) {
     const yearDiff = Math.abs(anilist.seasonYear - provider.year);
@@ -85,12 +102,8 @@ function stringSimilarity(a: string, b: string): number {
 function levenshteinDistance(a: string, b: string): number {
   const matrix: number[][] = [];
 
-  for (let i = 0; i <= b.length; i++) {
-    matrix[i] = [i];
-  }
-  for (let j = 0; j <= a.length; j++) {
-    matrix[0][j] = j;
-  }
+  for (let i = 0; i <= b.length; i++) matrix[i] = [i];
+  for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
 
   for (let i = 1; i <= b.length; i++) {
     for (let j = 1; j <= a.length; j++) {
@@ -109,40 +122,82 @@ function levenshteinDistance(a: string, b: string): number {
   return matrix[b.length][a.length];
 }
 
-async function resolveProviderId(anilistId: number): Promise<{ providerId: string; providerName: string } | null> {
+async function resolveProviderId(
+  anilistId: number
+): Promise<{ providerId: string; providerName: string } | null> {
+  console.log(`[mapping] resolveProviderId(${anilistId}) — start`);
   const cacheKey = 'mapping:anilist:' + anilistId;
 
-  const cached = await mappingCache.get<{ providerId: string; providerName: string }>(cacheKey);
+  const cached = await mappingCache.get<{
+    providerId: string;
+    providerName: string;
+  }>(cacheKey);
+  console.log(`[mapping] cache lookup:`, cached);
   if (cached && cached.providerId) {
     return { providerId: cached.providerId, providerName: cached.providerName };
   }
 
+  const override = OVERRIDE_MAP[anilistId];
+  if (override) {
+    await mappingCache.set(cacheKey, override, 7 * 24 * 60 * 60);
+    return override;
+  }
+
+  const providers = providerRegistry.getAllProviders();
+  console.log(
+    `[mapping] Registered providers:`,
+    providers.map((p) => p.name)
+  );
+
+  // Direct-resolve providers accept AniList IDs natively — no probing needed.
+  // A probe would call getAnimeInfo(), which is slow (scrapes upstreams) and
+  // unnecessary since these providers can serve any episode by number.
+  for (const provider of providers) {
+    if (!DIRECT_RESOLVE_PROVIDERS.has(provider.name)) continue;
+
+    console.log(
+      `[mapping] Resolving ${anilistId} directly via ${provider.name}`
+    );
+    const mapping = {
+      providerId: String(anilistId),
+      providerName: provider.name,
+      score: 1,
+      resolvedAt: new Date().toISOString(),
+    };
+    await mappingCache.set(cacheKey, mapping, 7 * 24 * 60 * 60);
+    return {
+      providerId: String(anilistId),
+      providerName: provider.name,
+    };
+  }
+
+  // Fallback: AniList-detail + search-and-score pipeline
   let anilist;
   try {
     const detail = await anilistService.getDetail(anilistId);
     anilist = detail.media;
   } catch (error) {
-    console.warn('Failed to fetch AniList detail for ' + anilistId + ':', error);
+    console.warn(
+      'Failed to fetch AniList detail for ' + anilistId + ':',
+      error
+    );
     return null;
   }
 
-  const override = OVERRIDE_MAP[anilistId];
-  if (override) {
-    await mappingCache.set('mapping:anilist:' + anilistId, override, 7 * 24 * 60 * 60);
-    return { providerId: override.providerId, providerName: override.providerName };
-  }
+  let bestMatch: {
+    result: ProviderSearchResult;
+    score: number;
+    providerName: string;
+  } | null = null;
 
-  let bestMatch: { result: { id: string; title: string; year?: number; type?: string; episodes?: number; season?: string }; score: number; providerName: string } | null = null;
+  for (const provider of providers) {
+    if (DIRECT_RESOLVE_PROVIDERS.has(provider.name)) continue;
 
-  for (const provider of providerRegistry.getAllProviders()) {
     try {
       const results = await provider.search(anilist.title.romaji, 1);
 
       for (const result of results) {
-        const score = calculateScore(
-          anilist,
-          result as ProviderSearchResult
-        );
+        const score = calculateScore(anilist, result as ProviderSearchResult);
         if (!bestMatch || score > bestMatch.score) {
           bestMatch = { result, score, providerName: provider.name };
         }
@@ -152,27 +207,29 @@ async function resolveProviderId(anilistId: number): Promise<{ providerId: strin
     }
   }
 
-if (bestMatch && bestMatch.score >= CONFIDENCE_THRESHOLD) {
-    // Provider name is already known from the search phase - no need for live API calls
+  if (bestMatch && bestMatch.score >= CONFIDENCE_THRESHOLD) {
     const providerName = bestMatch.providerName;
 
-    await mappingCache.set('mapping:anilist:' + anilistId, {
-      providerId: bestMatch.result.id,
-      providerName,
-      score: bestMatch.score,
-      resolvedAt: new Date().toISOString(),
-    }, 7 * 24 * 60 * 60);
+    await mappingCache.set(
+      cacheKey,
+      {
+        providerId: bestMatch.result.id,
+        providerName,
+        score: bestMatch.score,
+        resolvedAt: new Date().toISOString(),
+      },
+      7 * 24 * 60 * 60
+    );
 
     return { providerId: bestMatch.result.id, providerName };
   }
 
-  await mappingCache.set('mapping:anilist:' + anilistId, {
-    providerId: '',
-    providerName: 'consumet',
-    score: 0,
-    resolvedAt: new Date().toISOString(),
-  }, 60 * 60);
-
+  // Do NOT cache a negative result — we want to retry on next request.
+  console.warn(
+    `[mapping] No provider resolved for AniList ${anilistId} (best score: ${
+      bestMatch?.score ?? 0
+    })`
+  );
   return null;
 }
 

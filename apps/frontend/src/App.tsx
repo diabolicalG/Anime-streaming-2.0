@@ -1,4 +1,5 @@
-import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Component, ReactNode } from 'react';
 import { useAuthStore } from './store/useAuthStore';
 import { KuroShell } from './components/layout/KuroShell';
 import HomePage from './pages/HomePage';
@@ -14,40 +15,163 @@ import WatchlistPage from './pages/WatchlistPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 
-const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
+function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
-  if (isLoading) return <div className="kuro-page-note" style={{ margin: 24 }}>Loading…</div>;
-  return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
-};
+  const location = useLocation();
+  if (isLoading) {
+    return (
+      <div className="kuro-page-note" style={{ margin: 24 }}>
+        Loading…
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    const from = `${location.pathname}${location.search}`;
+    return <Navigate to={`/login?from=${encodeURIComponent(from)}`} replace />;
+  }
+  return <>{children}</>;
+}
 
-const PublicRoute = ({ children }: { children: React.ReactNode }) => {
+function PublicOnly({ children }: { children: ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
-  if (isLoading) return <div className="kuro-page-note" style={{ margin: 24 }}>Loading…</div>;
-  return isAuthenticated ? <Navigate to="/" replace /> : <>{children}</>;
-};
+  const location = useLocation();
+  if (isLoading) {
+    return (
+      <div className="kuro-page-note" style={{ margin: 24 }}>
+        Loading…
+      </div>
+    );
+  }
+  if (isAuthenticated) {
+    const params = new URLSearchParams(location.search);
+    const from = params.get('from') ?? '/';
+    return <Navigate to={from} replace />;
+  }
+  return <>{children}</>;
+}
 
-function ProtectedShell() {
-  return <KuroShell><Outlet /></KuroShell>;
+class RouteErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; error: Error | null }
+> {
+  state = { hasError: false, error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="kuro-container kuro-page">
+          <div className="kuro-page-note">
+            <h2 style={{ marginTop: 0 }}>Something went wrong</h2>
+            <p style={{ color: 'var(--kuro-muted)' }}>
+              {this.state.error?.message ?? 'An unexpected error occurred.'}
+            </p>
+            <button
+              type="button"
+              className="kuro-button kuro-button-primary"
+              onClick={() => window.location.reload()}
+            >
+              Reload page
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function NotFound() {
+  return (
+    <div className="kuro-container kuro-page">
+      <div className="kuro-page-note">
+        <h2 style={{ marginTop: 0 }}>Page not found</h2>
+        <p style={{ color: 'var(--kuro-muted)' }}>
+          The page you're looking for doesn't exist.
+        </p>
+        <a href="/" className="kuro-button kuro-button-primary">
+          Back to home
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function Shell() {
+  return (
+    <KuroShell>
+      <RouteErrorBoundary>
+        <Outlet />
+      </RouteErrorBoundary>
+    </KuroShell>
+  );
 }
 
 export default function App() {
   return (
     <Routes>
-      <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
-      <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
-      <Route element={<ProtectedRoute><ProtectedShell /></ProtectedRoute>}>
+      <Route
+        path="/login"
+        element={
+          <PublicOnly>
+            <LoginPage />
+          </PublicOnly>
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          <PublicOnly>
+            <RegisterPage />
+          </PublicOnly>
+        }
+      />
+      <Route element={<Shell />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/browse" element={<BrowsePage />} />
         <Route path="/seasonal" element={<SeasonalPage />} />
         <Route path="/anime/:anilistId" element={<AnimeDetailPage />} />
         <Route path="/watch/:anilistId/:episode" element={<WatchPage />} />
-        <Route path="/history" element={<HistoryPage />} />
-        <Route path="/watchlist" element={<WatchlistPage />} />
-        <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/settings" element={<SettingsPage />} />
+
+        <Route
+          path="/history"
+          element={
+            <RequireAuth>
+              <HistoryPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/watchlist"
+          element={
+            <RequireAuth>
+              <WatchlistPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <RequireAuth>
+              <ProfilePage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <RequireAuth>
+              <SettingsPage />
+            </RequireAuth>
+          }
+        />
+
+        <Route path="*" element={<NotFound />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

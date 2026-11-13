@@ -1,11 +1,6 @@
-export interface StreamSource {
-  url: string;
-  quality: string;
-  isM3U8: boolean;
-  headers?: Record<string, string>;
-  subtitles?: SubtitleTrack[];
-  referrer?: string;
-}
+export const PROVIDER_NAMES = ['consumet', 'anivexa', 'kuhi', 'miruro'] as const;
+
+export type ProviderName = (typeof PROVIDER_NAMES)[number];
 
 export interface SubtitleTrack {
   url: string;
@@ -14,21 +9,33 @@ export interface SubtitleTrack {
   default?: boolean;
 }
 
+export interface StreamSource {
+  url: string;
+  quality: string;
+  isM3U8: boolean;
+  headers?: Record<string, string>;
+  subtitles?: SubtitleTrack[];
+  referrer?: string;
+  sourceLabel?: string;
+}
+
 export interface EpisodeInfo {
   id: string;
   number: number;
   title?: string;
   filler?: boolean;
-  sources: StreamSource[];
+  sources?: StreamSource[];
 }
 
 export interface ProviderSearchResult {
   id: string;
   title: string;
   image?: string;
-  type: 'TV' | 'MOVIE' | 'OVA' | 'SPECIAL';
+  type?: 'TV' | 'MOVIE' | 'OVA' | 'SPECIAL';
   episodes?: number;
   status?: 'ongoing' | 'completed';
+  year?: number;
+  season?: string;
 }
 
 export interface ProviderDetail {
@@ -36,19 +43,19 @@ export interface ProviderDetail {
   title: string;
   synonyms: string[];
   image: string;
-  cover?: string;
+  cover: string;
   description: string;
   type: string;
   status: string;
   episodes: number;
   genres: string[];
+  episodesList: EpisodeInfo[];
   season?: string;
   year?: number;
-  episodesList: EpisodeInfo[];
 }
 
 export interface StreamingProvider {
-  readonly name: string;
+  readonly name: ProviderName;
   readonly baseUrl: string;
   readonly priority: number;
   readonly supportsDub: boolean;
@@ -56,10 +63,9 @@ export interface StreamingProvider {
 
   search(query: string, page?: number): Promise<ProviderSearchResult[]>;
   getAnimeInfo(providerId: string): Promise<ProviderDetail>;
-  getEpisodeSources(providerId: string, providerEpisodeId: string): Promise<StreamSource[]>;
+  getEpisodeSources(
+    providerId: string,
+    providerEpisodeId: string
+  ): Promise<StreamSource[]>;
   healthCheck(): Promise<boolean>;
 }
-
-export type ProviderName = 'consumet' | 'anivexa' | 'anikoto' | 'kuhi' | 'miruro';
-
-export const PROVIDER_NAMES: ProviderName[] = ['consumet', 'anivexa', 'kuhi', 'miruro'];

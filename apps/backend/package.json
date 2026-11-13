@@ -6,9 +6,15 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "concurrently -n ax,be -c magenta,green \"npm run dev:anivexa\" \"npm run dev:server\"",
+    "dev:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
+    "dev:server": "tsx watch src/index.ts",
+
+    "start": "concurrently -n ax,be -c magenta,green \"npm run start:anivexa\" \"npm run start:server\"",
+    "start:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
+    "start:server": "node dist/index.js",
+
     "build": "tsc && tsc-alias",
-    "start": "node dist/index.js",
     "lint": "eslint src",
     "test": "vitest run",
     "db:generate": "prisma generate",
@@ -46,6 +52,7 @@
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^20.14.10",
     "@types/opossum": "^8.1.9",
+    "concurrently": "^8.2.2",
     "eslint": "^8.57.0",
     "prisma": "^5.16.0",
     "tsc-alias": "^1.8.10",

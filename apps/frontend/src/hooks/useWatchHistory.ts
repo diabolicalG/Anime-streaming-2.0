@@ -13,6 +13,7 @@ export interface WatchHistoryItem {
 
 export function useWatchHistory(animeId: number, episode: number) {
   const queryClient = useQueryClient();
+
   const mutation = useMutation({
     mutationFn: async (progress: { position: number; completed: boolean }) => {
       const { data } = await api.post<{ success: boolean; data: WatchHistoryItem }>(
@@ -21,8 +22,20 @@ export function useWatchHistory(animeId: number, episode: number) {
       );
       return data.data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['history', animeId] });
+    onSuccess: (updated) => {
+      // Update caches directly — avoids a GET refetch on every save.
+      queryClient.setQueryData(['history', animeId, episode], updated);
+      queryClient.setQueryData<WatchHistoryItem[] | undefined>(
+        ['history', animeId],
+        (old) => {
+          if (!old) return old;
+          const idx = old.findIndex((h) => h.episode === episode);
+          if (idx === -1) return [...old, updated];
+          const next = old.slice();
+          next[idx] = updated;
+          return next;
+        },
+      );
     },
   });
 
@@ -36,7 +49,8 @@ export function useWatchHistory(animeId: number, episode: number) {
       return data.data[0] ?? null;
     },
     enabled: animeId > 0 && episode > 0,
-    retry: false,
+    retry: 1,
+    staleTime: 60 * 1000,
   });
 
   return { history, save: mutation };
@@ -51,23 +65,50 @@ export function useWatchHistoryAutoSave(
   enabled = true,
 ) {
   const { save } = useWatchHistory(animeId, episode);
-  const lastSaved = useRef(0);
+  const lastSavedPositionRef = useRef(0);
+  const lastSaveStartRef = useRef(0);
+  const currentTimeRef = useRef(currentTime);
+  const durationRef = useRef(duration);
 
   useEffect(() => {
-    if (!enabled || !isPlaying || currentTime <= 0) return;
-    const timer = window.setTimeout(() => {
-      if (currentTime - lastSaved.current >= 5) {
-        save.mutate({ position: currentTime, completed: duration > 0 && currentTime / duration >= 0.9 });
-        lastSaved.current = currentTime;
-      }
-    }, 30000);
-    return () => window.clearTimeout(timer);
-  }, [animeId, episode, currentTime, duration, isPlaying, enabled, save]);
+    currentTimeRef.current = currentTime;
+    durationRef.current = duration;
+  }, [currentTime, duration]);
+
+  // Reset baseline when episode changes.
+  useEffect(() => {
+    lastSavedPositionRef.current = 0;
+    lastSaveStartRef.current = 0;
+  }, [animeId, episode]);
+
+  // Interval-based save — fires every 15s while playing, regardless of how often
+  // currentTime updates. Replaces the old per-currentTime setTimeout that never fired.
+  useEffect(() => {
+    if (!enabled || !isPlaying) return;
+
+    const interval = window.setInterval(() => {
+      const t = currentTimeRef.current;
+      const d = durationRef.current;
+      if (t <= 0 || d <= 0) return;
+      if (Math.abs(t - lastSavedPositionRef.current) < 5) return;
+      if (performance.now() - lastSaveStartRef.current < 10_000) return;
+
+      lastSavedPositionRef.current = t;
+      lastSaveStartRef.current = performance.now();
+      save.mutate({
+        position: t,
+        completed: t / d >= 0.9,
+      });
+    }, 15000);
+
+    return () => window.clearInterval(interval);
+  }, [animeId, episode, isPlaying, enabled, save]);
 
   const persist = (completed = false) => {
-    if (!enabled || currentTime <= 0) return;
-    save.mutate({ position: currentTime, completed });
-    lastSaved.current = currentTime;
+    const t = currentTimeRef.current;
+    if (!enabled || t <= 0) return;
+    save.mutate({ position: t, completed });
+    lastSavedPositionRef.current = t;
   };
 
   return { persist, isSaving: save.isPending };

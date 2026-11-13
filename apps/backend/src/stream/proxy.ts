@@ -40,27 +40,55 @@ export class StreamProxyError extends Error {
   }
 }
 
+export interface ProxyHeaders {
+  referer?: string;
+  'x-embed'?: string;
+  origin?: string;
+}
+
 export function encodeToken(value: string): string {
   return Buffer.from(value, 'utf8').toString('base64url');
 }
 
 export function decodeToken(token: string): string {
-  if (!token) {
-    throw new StreamProxyError(STREAM_PROXY_BAD_TOKEN);
-  }
+  if (!token) throw new StreamProxyError(STREAM_PROXY_BAD_TOKEN);
   let decoded: string;
   try {
     decoded = Buffer.from(token, 'base64url').toString('utf8');
   } catch {
     throw new StreamProxyError(STREAM_PROXY_BAD_TOKEN);
   }
-  if (!decoded) {
-    throw new StreamProxyError(STREAM_PROXY_BAD_TOKEN);
-  }
+  if (!decoded) throw new StreamProxyError(STREAM_PROXY_BAD_TOKEN);
   if (!decoded.startsWith('http://') && !decoded.startsWith('https://')) {
     throw new StreamProxyError(STREAM_PROXY_BAD_TOKEN);
   }
   return decoded;
+}
+
+export function encodeProxyHeaders(headers: ProxyHeaders): string | undefined {
+  const hasAny = headers.referer || headers['x-embed'] || headers.origin;
+  if (!hasAny) return undefined;
+  return encodeToken(JSON.stringify(headers));
+}
+
+export function decodeProxyHeaders(refToken: string | undefined): ProxyHeaders {
+  if (!refToken) return {};
+  let decoded: string;
+  try {
+    decoded = Buffer.from(refToken, 'base64url').toString('utf8');
+  } catch {
+    return {};
+  }
+  if (!decoded) return {};
+  try {
+    const parsed = JSON.parse(decoded);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as ProxyHeaders;
+    }
+  } catch {
+    // Not JSON — treat as legacy plain referer URL
+  }
+  return { referer: decoded };
 }
 
 function splitHosts(raw: string): string[] {
@@ -73,18 +101,14 @@ function splitHosts(raw: string): string[] {
 const ALLOWED_MEDIA_HOSTS = splitHosts(env.STREAM_PROXY_ALLOWED_HOSTS);
 
 export function isHostAllowed(host: string | undefined): boolean {
-  if (!host) {
-    return false;
-  }
+  if (!host) return false;
   return ALLOWED_MEDIA_HOSTS.includes(host.trim().toLowerCase());
 }
 
 const ALLOWED_REFERER_HOSTS = splitHosts(env.STREAM_PROXY_ALLOWED_REFERRER_HOSTS);
 
 export function isRefAllowed(ref: string | undefined): boolean {
-  if (!ref) {
-    return true;
-  }
+  if (!ref) return true;
   let parsed: URL;
   try {
     parsed = new URL(ref);
@@ -103,9 +127,7 @@ export function combineSignals(
   const provided = signals.filter((s): s is AbortSignal => s !== undefined);
   const controller = new AbortController();
 
-  if (provided.length === 0) {
-    return controller.signal;
-  }
+  if (provided.length === 0) return controller.signal;
 
   const alreadyAborted = provided.find((s) => s.aborted);
   if (alreadyAborted) {
@@ -115,9 +137,7 @@ export function combineSignals(
 
   const handlers: Array<[AbortSignal, () => void]> = [];
   for (const signal of provided) {
-    const onAbort = () => {
-      controller.abort(signal.reason);
-    };
+    const onAbort = () => controller.abort(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
     handlers.push([signal, onAbort]);
   }
@@ -129,16 +149,21 @@ export function combineSignals(
         signal.removeEventListener('abort', onAbort);
       }
     },
-    { once: true },
+    { once: true }
   );
 
   return controller.signal;
 }
 
+/**
+ * Fetch upstream. `refToken` is the raw `ref` query param — either a
+ * JSON header bundle { referer, 'x-embed', origin } or a legacy plain
+ * referer URL string. Both forms are handled.
+ */
 export async function fetchUpstream(
   url: string,
-  referrer: string | undefined,
-  init?: { range?: string; signal?: AbortSignal; timeoutMs?: number },
+  refToken: string | undefined,
+  init?: { range?: string; signal?: AbortSignal; timeoutMs?: number }
 ): Promise<Response> {
   const timeoutMs = init?.timeoutMs ?? SEGMENT_TIMEOUT_MS;
   const signal = combineSignals(init?.signal, AbortSignal.timeout(timeoutMs));
@@ -147,18 +172,24 @@ export async function fetchUpstream(
     'User-Agent': PROXY_USER_AGENT,
     Accept: '*/*',
   };
-  if (referrer) {
-    headers.Referer = referrer;
-    try {
-      const refUrl = new URL(referrer);
-      headers.Origin = `${refUrl.protocol}//${refUrl.host}`;
-    } catch {
-      // referrer is not a valid absolute URL — skip Origin
+
+  const bundle = decodeProxyHeaders(refToken);
+
+  if (bundle.referer) {
+    headers.Referer = bundle.referer;
+    if (!bundle.origin) {
+      try {
+        const refUrl = new URL(bundle.referer);
+        headers.Origin = `${refUrl.protocol}//${refUrl.host}`;
+      } catch {
+        /* invalid referer */
+      }
     }
   }
-  if (init?.range) {
-    headers.Range = init.range;
-  }
+
+  if (bundle.origin) headers.Origin = bundle.origin;
+  if (bundle['x-embed']) headers['X-Embed'] = bundle['x-embed'];
+  if (init?.range) headers.Range = init.range;
 
   return globalThis.fetch(url, {
     method: 'GET',
@@ -169,18 +200,12 @@ export async function fetchUpstream(
 }
 
 export async function peekResponseIsManifest(res: Response): Promise<boolean> {
-  if (!res.body) {
-    return false;
-  }
+  if (!res.body) return false;
   const reader = res.clone().body?.getReader();
-  if (!reader) {
-    return false;
-  }
+  if (!reader) return false;
   try {
     const { value } = await reader.read();
-    if (!value) {
-      return false;
-    }
+    if (!value) return false;
     const head = new TextDecoder().decode(value.subarray(0, MAGIC_PEEK_BYTES));
     return head.startsWith('#EXTM3U');
   } catch {
@@ -195,35 +220,23 @@ export async function peekResponseIsManifest(res: Response): Promise<boolean> {
 }
 
 export async function classifyResponse(
-  res: Response,
+  res: Response
 ): Promise<'manifest' | 'segment'> {
-  // Content-Type first. This avoids Response.clone() and its
-  // HTTP/2 body-corruption issue for the common case where the
-  // CDN returns a proper HLS MIME type.
   const raw = res.headers.get('content-type') || '';
   const normalized = raw.split(';')[0].trim().toLowerCase();
 
-  if (MANIFEST_MIME_TYPES.has(normalized)) {
-    return 'manifest';
-  }
-
-  if (SEGMENT_MIME_TYPES.has(normalized)) {
-    return 'segment';
-  }
-
-  // Ambiguous or missing Content-Type. Fall back to body prefix
-  // inspection. This path is only reached when the CDN returns a
-  // generic type like text/plain or does not set Content-Type.
-  if (await peekResponseIsManifest(res)) {
-    return 'manifest';
-  }
-
+  if (MANIFEST_MIME_TYPES.has(normalized)) return 'manifest';
+  if (SEGMENT_MIME_TYPES.has(normalized)) return 'segment';
+  if (await peekResponseIsManifest(res)) return 'manifest';
   return 'segment';
 }
 
 export async function readManifestText(res: Response): Promise<string> {
   if (!res.body) {
-    throw new StreamProxyError(STREAM_PROXY_TOO_LARGE, 'Response body is not readable');
+    throw new StreamProxyError(
+      STREAM_PROXY_TOO_LARGE,
+      'Response body is not readable'
+    );
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -232,9 +245,7 @@ export async function readManifestText(res: Response): Promise<string> {
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
+      if (done) break;
       total += value.byteLength;
       if (total > MANIFEST_MAX_BYTES) {
         throw new StreamProxyError(STREAM_PROXY_TOO_LARGE);
@@ -248,37 +259,34 @@ export async function readManifestText(res: Response): Promise<string> {
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-function buildProxyUrl(absoluteUrl: string, referrer: string | undefined): string {
-  const ref = referrer ? `&ref=${encodeToken(referrer)}` : '';
-  return `/api/stream?src=${encodeToken(absoluteUrl)}${ref}`;
-}
-
-function rewriteUri(uri: string, baseUrl: string, referrer: string | undefined): string {
+function rewriteUri(
+  uri: string,
+  baseUrl: string,
+  refToken: string | undefined
+): string {
   let resolved: URL;
-
   try {
     resolved = new URL(uri, baseUrl);
   } catch {
-    throw new StreamProxyError(
-      STREAM_PROXY_BAD_URL,
-      `Invalid URI: ${uri}`,
-    );
+    throw new StreamProxyError(STREAM_PROXY_BAD_URL, `Invalid URI: ${uri}`);
   }
 
   if (!isHostAllowed(resolved.hostname)) {
     throw new StreamProxyError(
       STREAM_PROXY_HOST_NOT_ALLOWED,
-      `Host not in allowlist: ${resolved.hostname}`,
+      `Host not in allowlist: ${resolved.hostname}`
     );
   }
 
-  return buildProxyUrl(resolved.toString(), referrer);
+  const srcToken = encodeToken(resolved.toString());
+  const ref = refToken ? `&ref=${refToken}` : '';
+  return `/api/stream?src=${srcToken}${ref}`;
 }
 
 export function rewriteManifest(
   text: string,
   baseUrl: string,
-  referrer: string | undefined,
+  refToken: string | undefined
 ): string {
   const parts = text.split(/(\r\n|\n|\r)/);
   const out: string[] = [];
@@ -294,17 +302,19 @@ export function rewriteManifest(
       continue;
     }
     if (part.startsWith('#')) {
-      out.push(part.replace(/\bURI="([^"]*)"/g, (_m, uri: string) => {
-        const rewritten = rewriteUri(uri, baseUrl, referrer);
-        return `URI="${rewritten}"`;
-      }));
+      out.push(
+        part.replace(/\bURI="([^"]*)"/g, (_m, uri: string) => {
+          const rewritten = rewriteUri(uri, baseUrl, refToken);
+          return `URI="${rewritten}"`;
+        })
+      );
       continue;
     }
     if (part.trim().length === 0) {
       out.push(part);
       continue;
     }
-    out.push(rewriteUri(part, baseUrl, referrer));
+    out.push(rewriteUri(part, baseUrl, refToken));
   }
 
   return out.join('');

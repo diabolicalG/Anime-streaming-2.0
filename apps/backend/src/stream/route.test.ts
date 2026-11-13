@@ -81,10 +81,13 @@ describe('stream proxy chain', () => {
       expect(new Headers(init?.headers).get('Referer')).toBe('https://playeng.animeapps.top/');
       expect(new Headers(init?.headers).get('Origin')).toBe('https://playeng.animeapps.top');
 
-      return new Response(upstream.body, {
-        status: 200,
-        headers: { 'content-type': upstream.contentType },
-      });
+      return new Response(
+        Uint8Array.from(Buffer.from(upstream.body)),
+        {
+          status: 200,
+          headers: { 'content-type': upstream.contentType },
+        },
+      );
     });
 
     const app = express();

@@ -1,6 +1,14 @@
 import { create } from 'zustand';
 import type { StreamSource, SubtitleTrack } from '../types/streaming';
 
+interface AudioTrackInfo {
+  lang?: string;
+  name?: string;
+  label?: string;
+}
+
+export type SubtitleStyle = 'default' | 'large' | 'high-contrast';
+
 interface PlayerState {
   sources: StreamSource[];
   currentSource: StreamSource | null;
@@ -16,16 +24,17 @@ interface PlayerState {
   pip: boolean;
   resumePosition: number;
   subtitleOffset: number;
-  subtitleStyle: 'default' | 'large' | 'high-contrast';
+  subtitleStyle: SubtitleStyle;
   audioTrack: number;
+  audioTracks: AudioTrackInfo[];
+
   setManifestSubtitles: (tracks: SubtitleTrack[]) => void;
-  setAudioTracks: (tracks: Array<{ lang?: string; name?: string; label?: string }>) => void;
-  audioTracks: Array<{ lang?: string; name?: string; label?: string }>;
+  setAudioTracks: (tracks: AudioTrackInfo[]) => void;
   setResumePosition: (position: number) => void;
   setSubtitleOffset: (offset: number) => void;
-  setSubtitleStyle: (style: 'default' | 'large' | 'high-contrast') => void;
+  setSubtitleStyle: (style: SubtitleStyle) => void;
   setAudioTrack: (track: number) => void;
-  
+
   setSources: (sources: StreamSource[]) => void;
   selectSource: (source: StreamSource) => void;
   selectSubtitle: (subtitle: SubtitleTrack | null) => void;
@@ -40,11 +49,14 @@ interface PlayerState {
   reset: () => void;
 }
 
-export const usePlayerStore = create<PlayerState>((set) => ({
-  sources: [],
-  currentSource: null,
-  subtitles: [],
-  currentSubtitle: null,
+const pickDefaultSubtitle = (tracks: SubtitleTrack[]): SubtitleTrack | null =>
+  tracks.find((t) => t.default) ?? tracks[0] ?? null;
+
+const initialState = {
+  sources: [] as StreamSource[],
+  currentSource: null as StreamSource | null,
+  subtitles: [] as SubtitleTrack[],
+  currentSubtitle: null as SubtitleTrack | null,
   quality: 'auto',
   isPlaying: false,
   volume: 1,
@@ -55,12 +67,37 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   pip: false,
   resumePosition: 0,
   subtitleOffset: 0,
-  subtitleStyle: 'default',
+  subtitleStyle: 'default' as SubtitleStyle,
   audioTrack: -1,
-  audioTracks: [],
+  audioTracks: [] as AudioTrackInfo[],
+};
 
-  setSources: (sources) => set({ sources, currentSource: sources[0] || null, subtitles: sources[0]?.subtitles ?? [], currentSubtitle: sources[0]?.subtitles?.find((track) => track.default) ?? null, currentTime: 0, duration: 0 }),
-  selectSource: (source) => set({ currentSource: source, quality: source.quality, subtitles: source.subtitles ?? [], currentSubtitle: source.subtitles?.find((track) => track.default) ?? null }),
+export const usePlayerStore = create<PlayerState>()((set) => ({
+  ...initialState,
+
+  setSources: (sources) => {
+    const first = sources[0] ?? null;
+    const subtitles = first?.subtitles ?? [];
+    set({
+      sources,
+      currentSource: first,
+      subtitles,
+      currentSubtitle: pickDefaultSubtitle(subtitles),
+      currentTime: 0,
+      duration: 0,
+    });
+  },
+
+  selectSource: (source) => {
+    const subtitles = source.subtitles ?? [];
+    set({
+      currentSource: source,
+      quality: source.quality,
+      subtitles,
+      currentSubtitle: pickDefaultSubtitle(subtitles),
+    });
+  },
+
   selectSubtitle: (subtitle) => set({ currentSubtitle: subtitle }),
   setQuality: (quality) => set({ quality }),
   setPlaying: (isPlaying) => set({ isPlaying }),
@@ -74,12 +111,14 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setSubtitleOffset: (subtitleOffset) => set({ subtitleOffset }),
   setSubtitleStyle: (subtitleStyle) => set({ subtitleStyle }),
   setAudioTrack: (audioTrack) => set({ audioTrack }),
-  setManifestSubtitles: (tracks) => set({ subtitles: tracks, currentSubtitle: tracks.find((track) => track.default) ?? null }),
+
+  setManifestSubtitles: (tracks) =>
+    set({
+      subtitles: tracks,
+      currentSubtitle: pickDefaultSubtitle(tracks),
+    }),
+
   setAudioTracks: (audioTracks) => set({ audioTracks }),
-  reset: () => set({
-    sources: [], currentSource: null, subtitles: [], currentSubtitle: null,
-    quality: 'auto', isPlaying: false, volume: 1, playbackRate: 1,
-    currentTime: 0, duration: 0, fullscreen: false, pip: false,
-    resumePosition: 0, subtitleOffset: 0, subtitleStyle: 'default', audioTrack: -1, audioTracks: [],
-  }),
+
+  reset: () => set({ ...initialState }),
 }));

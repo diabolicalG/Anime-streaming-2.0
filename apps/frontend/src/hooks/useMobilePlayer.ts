@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TouchEvent } from 'react';
-import type { TouchEvent } from 'react';
 
 interface MobilePlayerOptions {
   enabled?: boolean;
@@ -71,7 +70,10 @@ export function useMobilePlayer({
     try {
       if (!document.fullscreenElement && container) {
         await container.requestFullscreen();
-        await screen.orientation?.lock?.('landscape').catch(() => {});
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (orientation: 'landscape') => Promise<void>;
+        };
+        await orientation.lock?.('landscape').catch(() => {});
       } else if (document.fullscreenElement) {
         await document.exitFullscreen();
         screen.orientation?.unlock?.();

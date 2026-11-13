@@ -22,6 +22,7 @@ interface AuthState {
   logout: () => Promise<void>;
   fetchMe: () => Promise<void>;
   setUser: (user: User | null) => void;
+  clear: () => void;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -30,36 +31,65 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       isAuthenticated: false,
       isLoading: true,
-      
+
       login: async (email, password) => {
         const { data } = await api.post('/api/auth/login', { email, password });
-        set({ user: data.data.user, isAuthenticated: true });
+        set({
+          user: data.data.user,
+          isAuthenticated: true,
+          isLoading: false,
+        });
       },
-      
+
       register: async (email, username, password) => {
-        const { data } = await api.post('/api/auth/register', { email, username, password });
-        set({ user: data.data.user, isAuthenticated: true });
+        const { data } = await api.post('/api/auth/register', {
+          email,
+          username,
+          password,
+        });
+        set({
+          user: data.data.user,
+          isAuthenticated: true,
+          isLoading: false,
+        });
       },
-      
+
       logout: async () => {
-        await api.post('/api/auth/logout');
-        set({ user: null, isAuthenticated: false });
+        try {
+          await api.post('/api/auth/logout');
+        } catch {
+          // ignore — clear local state regardless
+        } finally {
+          set({ user: null, isAuthenticated: false, isLoading: false });
+        }
       },
-      
+
       fetchMe: async () => {
+        set({ isLoading: true });
         try {
           const { data } = await api.get('/api/auth/me');
-          set({ user: data.data.user, isAuthenticated: true, isLoading: false });
+          set({
+            user: data.data.user,
+            isAuthenticated: true,
+            isLoading: false,
+          });
         } catch {
           set({ user: null, isAuthenticated: false, isLoading: false });
         }
       },
 
-      setUser: (user) => set({ user, isAuthenticated: !!user }),
+      setUser: (user) =>
+        set({ user, isAuthenticated: !!user, isLoading: false }),
+
+      clear: () =>
+        set({ user: null, isAuthenticated: false, isLoading: false }),
     }),
-    { 
-      name: 'auth-storage', 
-      partialize: (state) => ({ user: state.user, isAuthenticated: state.isAuthenticated }) 
+    {
+      name: 'auth-storage',
+      partialize: (state) => ({
+        user: state.user,
+        isAuthenticated: state.isAuthenticated,
+      }),
     }
   )
 );

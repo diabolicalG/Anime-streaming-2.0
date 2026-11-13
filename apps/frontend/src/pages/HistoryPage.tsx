@@ -1,67 +1,119 @@
-import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
-import { Play, Trash2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { Trash2 } from 'lucide-react';
 import { api } from '../services/api';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia } from '../types/streaming';
 
-type HistoryItem = { id: string; animeId: number; episode: number; position: number; completed: boolean; watchedAt: string };
+interface HistoryItem {
+  animeId: number;
+  episode: number;
+  position: number;
+  completed: boolean;
+  watchedAt: string;
+}
 
 export default function HistoryPage() {
-  const queryClient = useQueryClient();
-  const historyQuery = useQuery({
+  const list = useQuery({
     queryKey: ['history', 'all'],
-    queryFn: async () => {
-      const { data } = await api.get<{ success: boolean; data: HistoryItem[] }>('/api/user/history');
-      return data.data;
-    },
+    queryFn: async () =>
+      (
+        await api.get<{ success: boolean; data: HistoryItem[] }>(
+          '/api/user/history'
+        )
+      ).data.data,
+    staleTime: 60 * 1000,
   });
 
-  const detailQueries = useQueries({
-    queries: (historyQuery.data ?? []).slice(0, 30).map((item) => ({
-      queryKey: ['anime', item.animeId],
-      queryFn: () => anilistApi.detail(item.animeId),
+  const items = (list.data ?? []).slice(0, 30);
+
+  const detailQueries = items.map((item) => ({
+    animeId: item.animeId,
+    query: useQuery({
+      queryKey: ['anime', 'detail', item.animeId],
+      queryFn: async () => {
+        const result = await anilistApi.detail(item.animeId);
+        return result.media;
+      },
+      enabled: item.animeId > 0,
       staleTime: 60 * 60 * 1000,
-    })),
-  });
-
-  const remove = async (id: string) => { await api.delete('/api/user/history/' + id); await queryClient.invalidateQueries({ queryKey: ['history'] }); };
-
-  const rows = (historyQuery.data ?? []).slice(0, 30).map((item, index) => ({
-    item,
-    anime: detailQueries[index]?.data?.Media as AniListMedia | undefined,
+    }),
   }));
+
+  const remove = async (animeId: number, episode: number) => {
+    await api.delete('/api/user/history', { params: { animeId, episode } });
+    await list.refetch();
+  };
 
   return (
     <div className="kuro-container kuro-page">
       <div className="kuro-eyebrow">OBSIDIAN / 07</div>
-      <h1 className="kuro-page-title">History & Continue Watching</h1>
-      <p className="kuro-page-copy">Resume is immediate; progress, episode context, and removal controls stay visible without visual noise.</p>
-      <section className="kuro-section">
-        <div className="kuro-data-panel">
-          {historyQuery.isLoading && <div className="kuro-page-note">Loading your viewing history…</div>}
-          {!historyQuery.isLoading && rows.length === 0 && (
-            <div className="kuro-page-note">Nothing here yet. Start a title and your progress will appear automatically.</div>
-          )}
-          <div className="kuro-history-list">
-            {rows.map(({ item, anime }) => {
-              const durationEstimate = 24 * 60;
-              const pct = Math.max(0, Math.min(100, (item.position / durationEstimate) * 100));
-              return (
-                <article className="kuro-history-item" key={item.id}>
-                  <img className="kuro-thumb" src={anime?.coverImage?.large} alt="" />
-                  <div>
-                    <h2 className="kuro-history-title">{anime?.title.userPreferred ?? 'Anime ' + item.animeId}</h2>
-                    <p className="kuro-history-meta">Episode {item.episode} · {item.completed ? 'Completed' : Math.max(0, Math.round((durationEstimate - item.position) / 60)) + ' min left'}</p>
-                    {!item.completed && <div className="kuro-progress" aria-label="Episode progress"><span style={{ width: pct + '%' }} /></div>}
-                  </div>
-                  <div className="kuro-hero-actions">
-                    {!item.completed && <a className="kuro-small-button kuro-small-button-primary" href={'/watch/' + item.animeId + '/' + item.episode}><Play size={13} fill="currentColor" /> Resume</a>}
-                    <button type="button" className="kuro-small-button" title="Remove this history entry" onClick={() => void remove(item.id)}><Trash2 size={13} /> Remove</button>
-                  </div>
-                </article>
-              );
-            })}
+      <h1 className="kuro-page-title">Watch History</h1>
+      <p className="kuro-page-copy">
+        Every episode you've started, in order. Pick up where you left off.
+      </p>
+
+      <section className="kuro-section kuro-data-panel">
+        {list.isLoading && (
+          <div className="kuro-page-note">Loading history…</div>
+        )}
+        {list.isError && (
+          <div className="kuro-page-note">Unable to load history.</div>
+        )}
+        {!list.isLoading && items.length === 0 && (
+          <div className="kuro-page-note">
+            No history yet. Start watching to build this list.
           </div>
+        )}
+        <div className="kuro-history-list">
+          {items.map((item, index) => {
+            const anime: AniListMedia | undefined =
+              detailQueries[index]?.query.data;
+            return (
+              <div key={item.animeId + '-' + item.episode} className="kuro-history-item">
+                {anime?.coverImage?.large ? (
+                  <img
+                    className="kuro-thumb"
+                    src={anime.coverImage.large}
+                    alt={anime.title.userPreferred}
+                  />
+                ) : (
+                  <div className="kuro-thumb" />
+                )}
+                <div>
+                  <Link
+                    to={`/watch/${item.animeId}/${item.episode}`}
+                    className="kuro-history-title"
+                  >
+                    {anime?.title.userPreferred ?? `Anime ${item.animeId}`}
+                  </Link>
+                  <p className="kuro-history-meta">
+                    Episode {item.episode} ·{' '}
+                    {item.completed
+                      ? 'Completed'
+                      : `${Math.round(item.position / 60)} min watched`}
+                  </p>
+                  <div className="kuro-progress">
+                    <span
+                      style={{
+                        width: item.completed
+                          ? '100%'
+                          : Math.min(92, Math.max(7, item.position / 15)) + '%',
+                      }}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="kuro-icon-button"
+                  onClick={() => void remove(item.animeId, item.episode)}
+                  aria-label="Remove from history"
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>

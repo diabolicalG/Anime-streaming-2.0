@@ -1,115 +1,138 @@
 import axios, { AxiosInstance } from 'axios';
-import { StreamingProvider, StreamSource, ProviderSearchResult, ProviderDetail, EpisodeInfo } from './Provider';
+import {
+  StreamingProvider,
+  StreamSource,
+  ProviderSearchResult,
+  ProviderDetail,
+  EpisodeInfo,
+} from './Provider';
 
-interface AnivexaSearchResult {
-  id: string;
-  title: string;
-  image: string;
-  type: string;
-  episodes: number;
-  status: string;
-}
-
-interface AnivexaAnimeInfo {
-  id: string;
-  title: string;
-  synonyms: string[];
-  image: string;
-  cover: string;
-  description: string;
-  type: string;
-  status: string;
-  episodes: number;
-  genres: string[];
-  episodesList: { number: number; title: string; id: string }[];
-}
-
-interface AnivexaSource {
-  url: string;
-  quality: string;
-  is_m3u8: boolean;
-  headers?: Record<string, string>;
-  subtitles?: { url: string; lang: string }[];
+interface AnivexaWatchResponse {
+  streams?: Array<{
+    url: string;
+    type?: string;
+    server?: string;
+    referer?: string;
+    embed?: string;
+    subtitleType?: string;
+    audioLang?: string;
+    quality?: string;
+    isM3U8?: boolean;
+    is_m3u8?: boolean;
+    headers?: Record<string, string>;
+    subtitles?: Array<{ url: string; label?: string; srclang?: string; lang?: string }>;
+  }>;
+  subtitles?: Array<{ url: string; label?: string; srclang?: string; lang?: string }>;
+  [key: string]: unknown;
 }
 
 export class AnivexaProvider implements StreamingProvider {
   readonly name = 'anivexa' as const;
   readonly baseUrl: string;
   readonly priority = 2;
-  readonly supportsDub = false;
+  readonly supportsDub = true;
   readonly supportsSub = true;
 
   private client: AxiosInstance;
 
-  constructor(baseUrl: string = 'https://api.anivexa.com') {
+  constructor(
+    baseUrl: string = process.env.ANIVEXA_API_URL ?? 'http://localhost:4000'
+  ) {
     this.baseUrl = baseUrl;
     this.client = axios.create({
       baseURL: this.baseUrl,
-      timeout: 15000,
+      timeout: 20000,
       headers: { 'User-Agent': 'anime-streaming/1.0' },
     });
   }
 
-  async search(query: string, page = 1): Promise<ProviderSearchResult[]> {
-    const { data } = await this.client.get('/search', { params: { q: query, page } });
-    return data.results?.map((r: AnivexaSearchResult) => ({
-      id: r.id,
-      title: r.title,
-      image: r.image,
-      type: r.type as any,
-      episodes: r.episodes,
-      status: r.status as any,
-    })) || [];
+  async search(_query: string, _page = 1): Promise<ProviderSearchResult[]> {
+    return [];
   }
 
   async getAnimeInfo(providerId: string): Promise<ProviderDetail> {
-    const { data } = await this.client.get(`/anime/${providerId}`);
-    const info: AnivexaAnimeInfo = data;
-
-    const episodesList: EpisodeInfo[] = info.episodesList.map((ep) => ({
-      id: ep.id,
-      number: ep.number,
-      title: ep.title,
-      filler: false,
-      sources: [],
-    }));
-
+    const anilistId = Number(providerId);
+    if (!Number.isFinite(anilistId) || anilistId <= 0) {
+      throw new Error(`AnivexaProvider needs a numeric AniList ID, got: ${providerId}`);
+    }
+    const episodesList: EpisodeInfo[] = [];
     return {
-      id: info.id,
-      title: info.title,
-      synonyms: info.synonyms,
-      image: info.image,
-      cover: info.cover,
-      description: info.description,
-      type: info.type,
-      status: info.status,
-      episodes: info.episodes,
-      genres: info.genres,
+      id: providerId,
+      title: `AniList ${providerId}`,
+      synonyms: [],
+      image: '',
+      cover: '',
+      description: '',
+      type: 'TV',
+      status: 'RELEASING',
+      episodes: 0,
+      genres: [],
       episodesList,
     };
   }
 
-  async getEpisodeSources(providerId: string, providerEpisodeId: string): Promise<StreamSource[]> {
-    const { data } = await this.client.get(`/episode/${providerEpisodeId}`);
-    return data.sources?.map((s: AnivexaSource) => ({
-      url: s.url,
-      quality: s.quality,
-      isM3U8: s.is_m3u8,
-      headers: s.headers,
-      subtitles: s.subtitles?.map((sub) => ({
-        url: sub.url,
-        lang: sub.lang,
-        label: sub.lang.toUpperCase(),
-      })),
-    })) || [];
+  async getEpisodeSources(
+    providerId: string,
+    providerEpisodeId: string
+  ): Promise<StreamSource[]> {
+    const path = this.resolveWatchPath(providerId, providerEpisodeId);
+    console.log(`[AnivexaProvider] GET ${this.baseUrl}/${path}`);
+    const started = Date.now();
+    const { data } = await this.client.get<AnivexaWatchResponse>(`/${path}`);
+    console.log(
+      `[AnivexaProvider] /${path} keys=${Object.keys(data).join(',')} (${Date.now() - started}ms)`
+    );
+
+    const rawStreams = data.streams ?? [];
+    const topLevelSubs = data.subtitles ?? [];
+
+    return rawStreams.map((s) => {
+      const subs = s.subtitles ?? topLevelSubs;
+      const headers: Record<string, string> = { ...(s.headers ?? {}) };
+      if (s.referer) headers['Referer'] = s.referer;
+      if (s.embed) headers['X-Embed'] = s.embed;
+
+      return {
+        url: s.url,
+        quality: s.quality ?? s.server ?? 'auto',
+        isM3U8:
+          s.isM3U8 ??
+          s.is_m3u8 ??
+          (s.type === 'hls' || s.url.includes('.m3u8')),
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+        subtitles: subs.map((sub) => ({
+          url: sub.url,
+          lang: sub.lang ?? sub.srclang ?? 'en',
+          label: sub.label ?? (sub.lang ?? sub.srclang ?? 'EN').toUpperCase(),
+        })),
+        referrer: s.referer,
+      } as StreamSource;
+    });
   }
 
   async healthCheck(): Promise<boolean> {
     try {
-      await this.client.get('/search', { params: { q: 'test', page: 1 }, timeout: 5000 });
+      await this.client.get('/watch/anizone/21/sub/anizone-1', { timeout: 8000 });
       return true;
     } catch {
       return false;
     }
+  }
+
+  private resolveWatchPath(providerId: string, providerEpisodeId: string): string {
+    const stripped = providerEpisodeId.replace(/^\/+/, '');
+    if (stripped.startsWith('watch/')) return stripped;
+
+    const epNum = parseInt(stripped, 10);
+    if (!Number.isFinite(epNum) || epNum <= 0) {
+      throw new Error(
+        `AnivexaProvider: cannot resolve episode '${providerEpisodeId}' for anime '${providerId}'`
+      );
+    }
+    const anilistId = providerId.replace(/[^0-9]/g, '');
+    if (!anilistId) {
+      throw new Error(`AnivexaProvider: cannot resolve AniList ID from '${providerId}'`);
+    }
+    return `watch/anizone/${anilistId}/sub/anizone-${epNum}`;
   }
 }

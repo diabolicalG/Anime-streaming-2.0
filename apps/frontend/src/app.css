@@ -1,7 +1,5 @@
-@import './components/player/player.css';
-@import '@fontsource/inter/400.css';
-@import '@fontsource/inter/500.css';
-@import '@fontsource/inter/700.css';
+/* Fonts and player CSS are imported from main.tsx to avoid CSS linter noise.
+   Keep only Tailwind + layers here. */
 
 @tailwind base;
 @tailwind components;
@@ -106,9 +104,6 @@
     gap: 8px;
     color: var(--kuro-muted);
     transition: color .18s ease, background .18s ease;
-  }
-
-  font-family: Sora, Manrope, Inter, ui-sans-serif;
   }
 
   .kuro-nav-link {
@@ -374,7 +369,20 @@
   }
   .kuro-field input:focus, .kuro-field select:focus, .kuro-field textarea:focus { border-color: rgba(155,108,255,.65); box-shadow: var(--kuro-focus); }
 
-  .kuro-field-input {\n    width: 100%;\n    min-height: 38px;\n    border: 1px solid var(--kuro-border);\n    border-radius: 10px;\n    padding: 0 11px;\n    color: #fff;\n    background: rgba(255,255,255,.025);\n    outline: 0;\n    font-size: 11px;\n  }\n  .kuro-field-input:focus { border-color: rgba(155,108,255,.65); box-shadow: var(--kuro-focus); }\n\n  .kuro-data-panel {
+  .kuro-field-input {
+    width: 100%;
+    min-height: 38px;
+    border: 1px solid var(--kuro-border);
+    border-radius: 10px;
+    padding: 0 11px;
+    color: #fff;
+    background: rgba(255,255,255,.025);
+    outline: 0;
+    font-size: 11px;
+  }
+  .kuro-field-input:focus { border-color: rgba(155,108,255,.65); box-shadow: var(--kuro-focus); }
+
+  .kuro-data-panel {
     border: 1px solid var(--kuro-border);
     border-radius: var(--kuro-radius-panel);
     background: rgba(255,255,255,.018);
@@ -440,6 +448,76 @@
   .kuro-watch-title span { color: var(--kuro-muted); }
   .kuro-player-frame { position: relative; overflow: hidden; border-radius: 16px; border: 1px solid var(--kuro-border); background: #000; box-shadow: 0 18px 60px rgba(0,0,0,.38); }
 
+  /* ---- Player overlay + inline episode panel ---- */
+  .kuro-player-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(0,0,0,.86);
+  }
+
+  .kuro-player-modal {
+    display: flex;
+    gap: 14px;
+    width: min(1500px, 100%);
+    height: min(85vh, 900px);
+  }
+
+  .kuro-player-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .kuro-player-main .kuro-player-frame {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .kuro-player-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .kuro-episode-toggle {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 11px;
+  }
+
+  .kuro-player-subtitles {
+    margin-top: 10px;
+    border: 1px solid var(--kuro-border);
+    border-radius: 12px;
+    background: rgba(17,20,27,.94);
+  }
+
+  .kuro-episode-panel {
+    width: 280px;
+    flex-shrink: 0;
+    padding: 14px;
+    overflow-y: auto;
+    border: 1px solid var(--kuro-border);
+    border-radius: 12px;
+    background: rgba(17,20,27,.94);
+  }
+
+  .kuro-episode-grid--panel {
+    grid-template-columns: repeat(4, minmax(0,1fr));
+  }
+
+  .kuro-episode-grid--panel .kuro-button {
+    min-height: 36px;
+    padding: 0;
+    font-size: 12px;
+  }
+
   .kuro-page-note {
     padding: 18px;
     border: 1px dashed var(--kuro-border-strong);
@@ -461,6 +539,10 @@
     .kuro-auth-content { min-height: 100vh; padding: 28px; }
     .kuro-profile-grid { grid-template-columns: 1fr; }
     .kuro-detail { grid-template-columns: 180px minmax(0,1fr); }
+
+    .kuro-player-modal { flex-direction: column; height: min(92vh, 1000px); }
+    .kuro-episode-panel { width: 100%; max-height: 34vh; }
+    .kuro-episode-grid--panel { grid-template-columns: repeat(6, minmax(0,1fr)); }
   }
 
   @media (max-width: 720px) {
@@ -481,6 +563,7 @@
     .kuro-detail { grid-template-columns: 1fr; }
     .kuro-cover { max-width: 240px; }
     .kuro-episode-grid { grid-template-columns: repeat(4, minmax(0,1fr)); }
+    .kuro-episode-grid--panel { grid-template-columns: repeat(5, minmax(0,1fr)); }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -489,6 +572,69 @@
   }
 }
 
+/* Video.js overrides — outside layers so they reliably beat utilities */
 .video-js { border-radius: 12px; overflow: hidden; }
 .video-js .vjs-control-bar { background: rgba(13,15,21,.92); backdrop-filter: blur(12px); }
 .video-js .vjs-play-progress, .video-js .vjs-volume-level { background: var(--kuro-accent); }
+
+/* ============================================================
+   Subtitle style overrides
+   Works for BOTH native <track> cues and HLS.js-rendered cues.
+   Selectors cover two layouts so this works whether the
+   .subtitle-style-* class lives on the wrapper OR on <video>.
+   ============================================================ */
+
+/* ---- Base cue rendering ---- */
+video::cue {
+  font-size: 100%;
+  line-height: 1.35;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* ---- Large ---- */
+/* Wrapper form (class on parent div) */
+.subtitle-style-large video::cue,
+.subtitle-style-large video::-webkit-media-text-track-container {
+  font-size: 160%;
+  line-height: 1.3;
+}
+
+/* Direct form (class on <video> itself) */
+video.subtitle-style-large::cue,
+video.subtitle-style-large::-webkit-media-text-track-container {
+  font-size: 160%;
+  line-height: 1.3;
+}
+
+/* ---- High contrast ---- */
+/* Wrapper form */
+.subtitle-style-high-contrast video::cue,
+.subtitle-style-high-contrast video::-webkit-media-text-track-container {
+  background: #000;
+  color: #ffeb3b;
+  text-shadow: none;
+}
+
+/* Direct form */
+video.subtitle-style-high-contrast::cue,
+video.subtitle-style-high-contrast::-webkit-media-text-track-container {
+  background: #000;
+  color: #ffeb3b;
+  text-shadow: none;
+}
+
+/* ---- WebKit cue container baseline ---- */
+video::-webkit-media-text-track-container {
+  font-size: 100%;
+}
+
+/* ---- Fullscreen cues stay readable ---- */
+video:fullscreen::cue,
+video:-webkit-full-screen::cue,
+video:fullscreen::-webkit-media-text-track-container,
+video:-webkit-full-screen::-webkit-media-text-track-container {
+  font-size: 130%;
+  line-height: 1.35;
+}

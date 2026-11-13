@@ -1,37 +1,46 @@
 import { z } from 'zod';
+import 'dotenv/config';
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
-  DATABASE_URL: z.string().url(),
-  REDIS_URL: z.string().url(),
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
-  JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32),
+  JWT_REFRESH_SECRET: z.string().min(32),
   JWT_ACCESS_EXPIRY: z.string().default('15m'),
   JWT_REFRESH_EXPIRY: z.string().default('7d'),
-  COOKIE_DOMAIN: z.string(),
-  FRONTEND_URL: z.string().url(),
-  ANILIST_API_URL: z.string().url(),
-  CONSUMET_BASE_URL: z.string().url(),
-  ANIVEXA_BASE_URL: z.string().url(),
-  ANIKOTO_BASE_URL: z.string().url(),
-  KUHI_API_URL: z.string().url().default('http://localhost:8000'),
-  MIRURO_API_URL: z.string().url().default('http://localhost:8001'),
-  MIRURO_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  COOKIE_DOMAIN: z.string().default('localhost'),
+  FRONTEND_URL: z.string().url().default('http://localhost:5173'),
+  ANILIST_API_URL: z.string().url().default('https://graphql.anilist.co'),
+  CONSUMET_BASE_URL: z.string().url().default('https://api.consumet.org'),
+  ANIVEXA_API_URL: z.string().url().default('http://localhost:4000'),
+  ANIVEXA_BASE_URL: z.string().url().default('http://localhost:4000'),
+  ANIKOTO_BASE_URL: z.string().url().default('https://anikotoapi.site'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().default(900000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(100),
-  PROVIDER_MAPPING_CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.85),
-  STREAM_PROXY_ALLOWED_HOSTS: z
+  DEMO_USER_EMAIL: z.string().email().default('demo@example.com'),
+  DEMO_USER_PASSWORD: z.string().default('changeme123'),
+  DEMO_USER_USERNAME: z.string().default('demo'),
+  KUHI_API_URL: z.string().url().default('http://localhost:8000'),
+  MIRURO_API_URL: z.string().url().default('http://localhost:8001'),
+  MIRURO_ENABLED: z
     .string()
-    .default(
-      'hls.krussdomi.com,playeng.animeapps.top,fetch.nexabloom.top,fetch8.flixcloud.cc,st1.advancedairesearchlab.xyz,st1.habibikun.xyz,st1.babybayw.xyz,st1.narutokun.xyz',
-    ),
-  STREAM_PROXY_ALLOWED_REFERRER_HOSTS: z
-    .string()
-    .default('krussdomi.com,playeng.animeapps.top'),
+    .transform((v) => v === 'true')
+    .default('false'),
+  PROVIDER_MAPPING_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.6),
+  STREAM_PROXY_ALLOWED_HOSTS: z.string().min(1),
+  STREAM_PROXY_ALLOWED_REFERRER_HOSTS: z.string().min(1),
 });
 
-export const env = envSchema.parse(process.env);
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  console.error('❌ Invalid environment variables:');
+  console.error(parsed.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+export const env = parsed.data;
 
 export const isProduction = env.NODE_ENV === 'production';
 export const isDevelopment = env.NODE_ENV === 'development';

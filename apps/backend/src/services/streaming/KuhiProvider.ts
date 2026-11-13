@@ -158,6 +158,7 @@ export class KuhiProvider implements StreamingProvider {
       title: '',
       synonyms: [],
       image: '',
+      cover: '',
       description: '',
       type: '',
       status: '',

@@ -4,10 +4,16 @@ import { providerRegistry } from '../services/streaming';
 import { streamResolver } from '../services/streaming/StreamResolver';
 import { mappingService } from '../services/mapping';
 import { anilistService } from '../services/anilist';
-import { encodeToken } from '../stream/proxy';
+import { encodeToken, encodeProxyHeaders } from '../stream/proxy';
 import { ProviderName, StreamSource } from '../services/streaming/Provider';
 import { PrismaClient } from '@prisma/client';
-import { anilistSearchCache, anilistDetailCache, anilistSeasonalCache, anilistBrowseCache, anilistRecommendationsCache } from '../services/cache';
+import {
+  anilistSearchCache,
+  anilistDetailCache,
+  anilistSeasonalCache,
+  anilistBrowseCache,
+  anilistRecommendationsCache,
+} from '../services/cache';
 import { AppError } from '../middleware/errorHandler';
 
 const prisma = new PrismaClient();
@@ -41,8 +47,23 @@ const seasonalSchema = z.object({
 const browseSchema = z.object({
   query: z.object({
     genre: z.string().optional(),
-    status: z.enum(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS']).optional(),
-    format: z.enum(['TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC', 'MANGA', 'NOVEL', 'ONE_SHOT']).optional(),
+    status: z
+      .enum(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
+      .optional(),
+    format: z
+      .enum([
+        'TV',
+        'TV_SHORT',
+        'MOVIE',
+        'SPECIAL',
+        'OVA',
+        'ONA',
+        'MUSIC',
+        'MANGA',
+        'NOVEL',
+        'ONE_SHOT',
+      ])
+      .optional(),
     season: z.enum(['WINTER', 'SPRING', 'SUMMER', 'FALL']).optional(),
     year: z.coerce.number().int().min(1970).max(2030).optional(),
     page: z.coerce.number().int().positive().default(1),
@@ -50,109 +71,94 @@ const browseSchema = z.object({
 });
 
 function withProxyUrls(sources: StreamSource[]): StreamSource[] {
-  if (sources.length === 0) {
-    return sources;
-  }
+  if (sources.length === 0) return sources;
 
   return sources.map((s) => {
-    const srcToken = encodeToken(s.url);
-    const refSuffix = s.referrer
-      ? `&ref=${encodeToken(s.referrer)}`
-      : '';
+    // Build a header bundle from the source's referrer + headers.
+    // The proxy needs Referer AND X-Embed (Settlar requires both).
+    const bundle: {
+      referer?: string;
+      'x-embed'?: string;
+      origin?: string;
+    } = {};
+    if (s.referrer) bundle.referer = s.referrer;
+    if (s.headers?.['Referer']) bundle.referer = s.headers['Referer'];
+    if (s.headers?.['X-Embed']) bundle['x-embed'] = s.headers['X-Embed'];
+    if (s.headers?.['Origin']) bundle.origin = s.headers['Origin'];
 
-    const url = `/api/stream?src=${srcToken}${refSuffix}`;
+    const refToken = encodeProxyHeaders(bundle);
+    const refSuffix = refToken ? `&ref=${refToken}` : '';
+    const url = `/api/stream?src=${encodeToken(s.url)}${refSuffix}`;
 
     const subtitles =
       s.subtitles && s.subtitles.length > 0
-        ? s.subtitles.map((t) => {
-            const tSrc = encodeToken(t.url);
-            const tRefSuffix = s.referrer
-              ? `&ref=${encodeToken(s.referrer)}`
-              : '';
-
-            return {
-              ...t,
-              url: `/api/stream?src=${tSrc}${tRefSuffix}`,
-            };
-          })
+        ? s.subtitles.map((t) => ({
+            ...t,
+            url: `/api/stream?src=${encodeToken(t.url)}${refSuffix}`,
+          }))
         : s.subtitles;
 
-    return {
-      ...s,
-      url,
-      subtitles,
-      referrer: undefined,
-    };
+    return { ...s, url, subtitles, referrer: undefined };
   });
 }
 
 export const animeController = {
   async search(req: Request, res: Response) {
-    const { query, page } = searchSchema.parse({ query: req.query.q, page: req.query.page });
-    
+    const { query, page } = searchSchema.parse({
+      query: req.query.q,
+      page: req.query.page,
+    });
     if (!query) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Query parameter "q" is required');
     }
-
     const results = await providerRegistry.searchWithFallback(query, page);
-    
     res.json({ success: true, data: results });
   },
 
   async searchAnilist(req: Request, res: Response) {
-    const { query, page } = searchSchema.parse({ query: req.query.q, page: req.query.page });
-    
+    const { query, page } = searchSchema.parse({
+      query: req.query.q,
+      page: req.query.page,
+    });
     if (!query) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Query parameter "q" is required');
     }
-
     const cacheKey = `search:${query.toLowerCase().trim()}:p:${page}`;
     const cached = await anilistSearchCache.get(cacheKey);
-    if (cached) {
-      return res.json({ success: true, data: cached });
-    }
+    if (cached) return res.json({ success: true, data: cached });
 
     const result = await anilistService.search(query, page, 20);
     await anilistSearchCache.set(cacheKey, result, 6 * 60 * 60);
-    
     res.json({ success: true, data: result });
   },
 
   async getAnimeInfo(req: Request, res: Response) {
     const { id } = animeIdSchema.parse(req).params;
-    
     const detail = await providerRegistry.getAnimeInfoWithFallback(id);
-    
     res.json({ success: true, data: detail });
   },
 
   async getAnilistDetail(req: Request, res: Response) {
     const { id } = req.params;
     const anilistId = parseInt(id, 10);
-    
     if (isNaN(anilistId)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid AniList ID');
     }
-
     const cacheKey = `detail:${anilistId}`;
     const cached = await anilistDetailCache.get(cacheKey);
-    if (cached) {
-      return res.json({ success: true, data: cached });
-    }
+    if (cached) return res.json({ success: true, data: cached });
 
     const result = await anilistService.getDetail(anilistId);
     await anilistDetailCache.set(cacheKey, result, 60 * 60);
-    
     res.json({ success: true, data: result });
   },
 
   async getEpisodeSources(req: Request, res: Response) {
     const { id, episode } = episodeSchema.parse(req).params;
-    
-    // Determine provider from provider ID format
+
     let providerName: string;
     let providerAnimeId: string;
-    
+
     if (id.startsWith('gogoanime:')) {
       providerName = 'consumet';
       providerAnimeId = id.replace('gogoanime:', '');
@@ -160,18 +166,26 @@ export const animeController = {
       providerName = 'anivexa';
       providerAnimeId = id.replace('anivexa:', '');
     } else {
-      // Assume consumet format if no prefix
       providerName = 'consumet';
       providerAnimeId = id;
     }
 
-    // Look up anime by provider mapping
+    // Anivexa accepts AniList IDs directly.
+    if (providerName === 'anivexa') {
+      const anivexa = providerRegistry.getProvider('anivexa');
+      if (!anivexa) {
+        throw new AppError(503, 'PROVIDER_UNAVAILABLE', 'Anivexa provider not registered');
+      }
+      const sources = await anivexa.getEpisodeSources(providerAnimeId, String(episode));
+      if (sources.length === 0) {
+        throw new AppError(404, 'NO_SOURCES', 'No sources from Anivexa');
+      }
+      return res.json({ success: true, data: withProxyUrls(sources) });
+    }
+
     const anime = await prisma.anime.findFirst({
       where: {
-        providerMappings: {
-          path: [providerName],
-          equals: providerAnimeId,
-        },
+        providerMappings: { path: [providerName], equals: providerAnimeId },
       },
       select: { id: true },
     });
@@ -180,12 +194,8 @@ export const animeController = {
       throw new AppError(404, 'NOT_FOUND', 'Anime not found for provider ID');
     }
 
-    // Find episode and get provider-native episode ID
     const dbEpisode = await prisma.episode.findFirst({
-      where: {
-        animeId: anime.id,
-        number: episode,
-      },
+      where: { animeId: anime.id, number: episode },
       select: { providerEpisodeIds: true },
     });
 
@@ -201,7 +211,7 @@ export const animeController = {
       episode,
       undefined,
       providerEpisodeId,
-      { providerName: providerName as ProviderName },
+      { providerName: providerName as ProviderName }
     );
 
     if (resolution.error) {
@@ -216,33 +226,62 @@ export const animeController = {
     const { id, episode } = req.params;
     const anilistId = parseInt(id, 10);
     const epNum = parseInt(episode, 10);
-    
+
     if (isNaN(anilistId) || isNaN(epNum)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid AniList ID or episode number');
     }
 
-    // Resolve AniList ID to provider
     const resolved = await mappingService.resolveProviderId(anilistId);
     if (!resolved) {
       throw new AppError(404, 'NOT_FOUND', 'Could not resolve provider for this AniList ID');
     }
 
-    // Fetch episode from database to get provider-native episode ID
+    console.log(
+      `[animeController] resolved ${anilistId}/${epNum} → ${resolved.providerName}:${resolved.providerId}`
+    );
+
+    // Anivexa special case: no DB sync needed.
+    if (resolved.providerName === 'anivexa') {
+      const anivexa = providerRegistry.getProvider('anivexa');
+      if (!anivexa) {
+        throw new AppError(503, 'PROVIDER_UNAVAILABLE', 'Anivexa provider not registered');
+      }
+
+      try {
+        const sources = await anivexa.getEpisodeSources(
+          resolved.providerId,
+          String(epNum)
+        );
+
+        if (sources.length === 0) {
+          throw new AppError(404, 'NO_SOURCES', 'No stream sources available from Anivexa');
+        }
+
+        return res.json({ success: true, data: withProxyUrls(sources) });
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        console.error('[animeController] Anivexa getEpisodeSources failed:', err);
+        throw new AppError(
+          503,
+          'PROVIDER_ERROR',
+          `Anivexa failed: ${(err as Error).message}`
+        );
+      }
+    }
+
+    // Other providers: DB-synced episode ID required.
     const dbEpisode = await prisma.episode.findFirst({
-      where: {
-        anime: { anilistId },
-        number: epNum,
-      },
+      where: { anime: { anilistId }, number: epNum },
       select: { providerEpisodeIds: true },
     });
 
     const providerEpisodeIds = dbEpisode?.providerEpisodeIds as Record<string, string> | null;
     let providerEpisodeId = providerEpisodeIds?.[resolved.providerName];
 
-    // Miruro's episode ID contract is unverified — Miruro is behind
-    // MIRURO_ENABLED=false and not yet installed. If it requires an
-    // encoded episode ID instead of the episode number, correct this fallback.
-    if (!providerEpisodeId && (resolved.providerName === 'kuhi' || resolved.providerName === 'miruro')) {
+    if (
+      !providerEpisodeId &&
+      (resolved.providerName === 'kuhi' || resolved.providerName === 'miruro')
+    ) {
       providerEpisodeId = String(epNum);
     }
 
@@ -255,7 +294,7 @@ export const animeController = {
       epNum,
       undefined,
       providerEpisodeId,
-      { providerName: resolved.providerName as ProviderName },
+      { providerName: resolved.providerName as ProviderName }
     );
 
     if (resolution.error) {
@@ -268,20 +307,16 @@ export const animeController = {
 
   async getSeasonal(req: Request, res: Response) {
     const { season, year, page } = seasonalSchema.parse(req).query;
-    
     const { season: currentSeason, year: currentYear } = anilistService.getCurrentSeason();
     const targetSeason = season || currentSeason;
     const targetYear = year || currentYear;
 
     const cacheKey = `seasonal:${targetSeason}:${targetYear}:p:${page}`;
     const cached = await anilistSeasonalCache.get(cacheKey);
-    if (cached) {
-      return res.json({ success: true, data: cached });
-    }
+    if (cached) return res.json({ success: true, data: cached });
 
     const result = await anilistService.getSeasonal(targetSeason, targetYear, page, 20);
     await anilistSeasonalCache.set(cacheKey, result, 60 * 60);
-    
     res.json({ success: true, data: result });
   },
 
@@ -291,9 +326,7 @@ export const animeController = {
 
     const cacheKey = `browse:${JSON.stringify(filters)}:p:${page}`;
     const cached = await anilistBrowseCache.get(cacheKey);
-    if (cached) {
-      return res.json({ success: true, data: cached });
-    }
+    if (cached) return res.json({ success: true, data: cached });
 
     const result = await anilistService.browse({
       genre: filters.genre,
@@ -304,49 +337,41 @@ export const animeController = {
       page,
       perPage: 20,
     });
-    
     await anilistBrowseCache.set(cacheKey, result, 60 * 60);
-    
     res.json({ success: true, data: result });
   },
 
   async getRecommendations(req: Request, res: Response) {
     const { id } = req.params;
     const anilistId = parseInt(id, 10);
-    
     if (isNaN(anilistId)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid AniList ID');
     }
-
     const cacheKey = `rec:${anilistId}`;
     const cached = await anilistRecommendationsCache.get(cacheKey);
-    if (cached) {
-      return res.json({ success: true, data: cached });
-    }
+    if (cached) return res.json({ success: true, data: cached });
 
     const result = await anilistService.getRecommendations(anilistId);
     await anilistRecommendationsCache.set(cacheKey, result, 6 * 60 * 60);
-    
     res.json({ success: true, data: result });
   },
 
   async resolveProviderId(req: Request, res: Response) {
     const { id } = req.params;
     const anilistId = parseInt(id, 10);
-    
     if (isNaN(anilistId)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid AniList ID');
     }
-
     const resolved = await mappingService.resolveProviderId(anilistId);
-    
     if (!resolved) {
-      return res.status(404).json({ 
-        success: false, 
-        error: { code: 'NOT_FOUND', message: 'Could not resolve provider for this AniList ID' } 
+      return res.status(404).json({
+        success: false,
+        error: {
+          code: 'NOT_FOUND',
+          message: 'Could not resolve provider for this AniList ID',
+        },
       });
     }
-
     res.json({ success: true, data: resolved });
   },
 };

@@ -1,5 +1,5 @@
-import { useParams } from 'react-router-dom';
-import { useCallback, useEffect, useState, lazy } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, lazy } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
@@ -7,7 +7,6 @@ import { useAnimeDetail } from '../hooks/useAnime';
 import { useEpisodeNavigation } from '../hooks/useEpisodeNavigation';
 import { useAuth } from '../hooks/useAuth';
 import { useWatchHistory } from '../hooks/useWatchHistory';
-import { Link } from 'react-router-dom';
 import { EpisodeRail } from '../components/watch/EpisodeRail';
 import { QualitySelector } from '../components/watch/QualitySelector';
 import { SourceSelector } from '../components/watch/SourceSelector';
@@ -16,7 +15,11 @@ import { ResumePrompt } from '../components/watch/ResumePrompt';
 import { AutoNextOverlay } from '../components/watch/AutoNextOverlay';
 import type { StreamSource } from '../types/streaming';
 
-const VideoPlayer = lazy(() => import('../components/player/VideoPlayer').then(module => ({ default: module.VideoPlayer })));
+const VideoPlayer = lazy(() =>
+  import('../components/player/VideoPlayer').then((module) => ({
+    default: module.VideoPlayer,
+  }))
+);
 
 function cleanDescription(s: string | null | undefined): string {
   if (!s) return '';
@@ -24,13 +27,26 @@ function cleanDescription(s: string | null | undefined): string {
 }
 
 export default function WatchPage() {
-  const { anilistId, episode } = useParams<{ anilistId: string; episode: string }>();
+  const { anilistId, episode } = useParams<{
+    anilistId: string;
+    episode: string;
+  }>();
   const epNum = Number(episode);
   const animeIdNum = anilistId ? Number(anilistId) : 0;
 
-  const { setSources, setPlaying, currentSource, subtitles, currentTime, duration, setCurrentTime } = usePlayerStore();
+  const {
+    setSources,
+    setPlaying,
+    currentSource,
+    currentTime,
+    duration,
+    setCurrentTime,
+  } = usePlayerStore();
+
   const [sources, setSourcesState] = useState<StreamSource[]>([]);
-  const [levels, setLevels] = useState<{ height: number; bitrate: number }[]>([]);
+  const [levels, setLevels] = useState<{ height: number; bitrate: number }[]>(
+    []
+  );
 
   const anime = useAnimeDetail(animeIdNum);
   const epCount = anime.data?.episodes ?? null;
@@ -38,32 +54,35 @@ export default function WatchPage() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['episodeSources', 'anilist', animeIdNum, epNum],
     queryFn: async () => {
-      const { data } = await api.get<{ success: boolean; data: StreamSource[] }>(
-        `/api/anime/anilist/${animeIdNum}/episodes/${epNum}/sources`
-      );
-      return data.data;
+      const { data } = await api.get<{
+        success: boolean;
+        data: StreamSource[];
+      }>(`/api/anime/anilist/${animeIdNum}/episodes/${epNum}/sources`);
+      return data.data ?? [];
     },
     enabled: !!anilistId && !!epNum && animeIdNum > 0,
+    retry: 1,
   });
 
+  // Clear sources immediately on episode change so the old video doesn't flash.
   useEffect(() => {
     setSources([]);
+    setSourcesState([]);
   }, [animeIdNum, epNum, setSources]);
 
+  // Populate the store once sources arrive.
   useEffect(() => {
-    if (data) {
-      setSourcesState(data);
-      if (!currentSource) {
-        setSources(data);
-      }
-    }
-  }, [data, currentSource, setSources]);
+    if (!data || data.length === 0) return;
+    setSourcesState(data);
+    setSources(data);
+  }, [data, setSources]);
 
-  const { nextEpisode, nextEpisodeTitle, prevEpisode, goToNext } = useEpisodeNavigation({
-    anilistId: anilistId ?? '',
-    currentEpisode: epNum,
-    totalEpisodes: epCount,
-  });
+  const { nextEpisode, nextEpisodeTitle, prevEpisode, goToNext } =
+    useEpisodeNavigation({
+      anilistId: anilistId ?? '',
+      currentEpisode: epNum,
+      totalEpisodes: epCount,
+    });
 
   const [showAutoNext, setShowAutoNext] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState(0);
@@ -71,37 +90,71 @@ export default function WatchPage() {
   const { user } = useAuth();
   const autoPlayNext = user?.preferences?.autoPlayNext ?? true;
   const history = useWatchHistory(animeIdNum, epNum);
+
   const [resumeOpen, setResumeOpen] = useState(false);
   const [resumeHandled, setResumeHandled] = useState(false);
+  const [initialTimeForEpisode, setInitialTimeForEpisode] = useState(0);
 
+  // Capture resume position from history when it loads — before we clear sources.
   useEffect(() => {
     const saved = history.history.data;
     if (!resumeHandled && saved && saved.position > 10 && !saved.completed) {
+      setInitialTimeForEpisode(saved.position);
       setResumeOpen(true);
+      setResumeHandled(true);
+    } else if (!resumeHandled) {
+      setInitialTimeForEpisode(0);
       setResumeHandled(true);
     }
   }, [history.history.data, resumeHandled]);
 
+  // Reset everything on episode change.
   useEffect(() => {
     setResumeOpen(false);
     setResumeHandled(false);
-  }, [animeIdNum, epNum]);
-
-  useEffect(() => {
-    if (!user) return;
-    if (currentTime <= 0 || duration <= 0) return;
-    const timer = window.setTimeout(() => {
-      history.save.mutate({ position: currentTime, completed: currentTime / duration >= 0.9 });
-    }, 30000);
-    return () => window.clearTimeout(timer);
-  }, [currentTime, duration, user, animeIdNum, epNum]);
-
-  useEffect(() => {
+    setInitialTimeForEpisode(0);
     setShowAutoNext(false);
   }, [animeIdNum, epNum]);
 
+  // ---- Watch history: throttled save ----
+  const lastSavedPositionRef = useRef(0);
+  useEffect(() => {
+    if (!user) return;
+    if (currentTime <= 0 || duration <= 0) return;
+    if (Math.abs(currentTime - lastSavedPositionRef.current) < 10) return;
+
+    const timer = window.setTimeout(() => {
+      lastSavedPositionRef.current = currentTime;
+      history.save.mutate({
+        position: currentTime,
+        completed: currentTime / duration >= 0.9,
+      });
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [currentTime, duration, user, animeIdNum, epNum, history.save]);
+
+  // ---- Save final position on unmount ----
+  const latestRef = useRef({ currentTime: 0, duration: 0, epNum: 0 });
+  useEffect(() => {
+    latestRef.current = { currentTime, duration, epNum };
+  }, [currentTime, duration, epNum]);
+
+  useEffect(() => {
+    return () => {
+      const { currentTime: t, duration: d } = latestRef.current;
+      if (!user || t <= 0 || d <= 0) return;
+      void history.save.mutate({
+        position: t,
+        completed: t / d >= 0.9,
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleEnded = useCallback(() => {
-    if (user && currentTime > 0) history.save.mutate({ position: currentTime, completed: true });
+    if (user && currentTime > 0) {
+      history.save.mutate({ position: currentTime, completed: true });
+    }
     if (!autoPlayNext || nextEpisode == null) return;
     setShowAutoNext(true);
     setSecondsRemaining(10);
@@ -140,6 +193,17 @@ export default function WatchPage() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [showAutoNext, handleAutoNextCancel]);
 
+  // ---- Body scroll lock while ResumePrompt is open ----
+  useEffect(() => {
+    if (!resumeOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [resumeOpen]);
+
+  // ---- Loading ----
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-black">
@@ -151,13 +215,29 @@ export default function WatchPage() {
     );
   }
 
-  if (error || !sources.length) {
+  // ---- Error / empty ----
+  if (error || sources.length === 0) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-black">
         <div className="card p-8 text-center max-w-md">
           <h2 className="text-xl font-semibold mb-2">Unable to Load Stream</h2>
-          <p className="text-gray-400 mb-6">No playable sources found for this episode.</p>
-          <a href="/" className="btn-primary">Back to Home</a>
+          <p className="text-gray-400 mb-6">
+            {error
+              ? 'Something went wrong while fetching this episode.'
+              : 'No playable sources found for this episode.'}
+          </p>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void refetch()}
+            >
+              Retry
+            </button>
+            <Link to="/" className="btn-secondary">
+              Back to Home
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -169,12 +249,16 @@ export default function WatchPage() {
         <div className="kuro-player-frame">
           <VideoPlayer
             source={currentSource}
-            subtitles={subtitles}
-            initialTime={history.history.data?.position ?? 0}
+            initialTime={initialTimeForEpisode}
             preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
             onEnded={handleEnded}
             onPause={() => {
-              if (user && currentTime > 0) history.save.mutate({ position: currentTime, completed: duration > 0 && currentTime / duration >= 0.9 });
+              if (user && currentTime > 0) {
+                history.save.mutate({
+                  position: currentTime,
+                  completed: duration > 0 && currentTime / duration >= 0.9,
+                });
+              }
             }}
             onTimeUpdate={(time) => setCurrentTime(time)}
             onLevelsChange={setLevels}
@@ -202,9 +286,9 @@ export default function WatchPage() {
           <h1 className="text-2xl font-bold text-white">
             {anime.isLoading
               ? 'Loading…'
-              : anime.data?.title?.userPreferred
-              ?? anime.data?.title?.romaji
-              ?? 'Unknown'}
+              : anime.data?.title?.userPreferred ??
+                anime.data?.title?.romaji ??
+                'Unknown'}
           </h1>
           <p className="text-muted text-sm">Episode {epNum}</p>
           {anime.data?.description && (
@@ -214,13 +298,19 @@ export default function WatchPage() {
           )}
           <div className="watch-episode-meta">
             {prevEpisode != null && (
-              <Link to={`/watch/${anilistId}/${prevEpisode}`} className="watch-episode-prev">
+              <Link
+                to={`/watch/${anilistId}/${prevEpisode}`}
+                className="watch-episode-prev"
+              >
                 <span className="label">Previous Episode</span>
                 <span className="title">Episode {prevEpisode}</span>
               </Link>
             )}
             {nextEpisode != null && (
-              <Link to={`/watch/${anilistId}/${nextEpisode}`} className="watch-episode-next">
+              <Link
+                to={`/watch/${anilistId}/${nextEpisode}`}
+                className="watch-episode-next"
+              >
                 <span className="label">Next Episode</span>
                 <span className="title">Episode {nextEpisode}</span>
               </Link>
@@ -235,12 +325,13 @@ export default function WatchPage() {
       />
       <ResumePrompt
         open={resumeOpen}
-        currentTime={history.history.data?.position ?? 0}
+        currentTime={initialTimeForEpisode}
         onResume={() => {
           setResumeOpen(false);
           setPlaying(true);
         }}
         onRestart={() => {
+          setInitialTimeForEpisode(0);
           setCurrentTime(0);
           setResumeOpen(false);
           history.save.mutate({ position: 0, completed: false });

@@ -1,20 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
-import { usePlayerStore } from '../../store/usePlayerStore'
-import type { StreamSource, SubtitleTrack } from '../../types/streaming'
-import { useHls } from './useHls'
-import { useMobilePlayer } from '../../hooks/useMobilePlayer'
+import { useEffect, useRef, useState } from 'react';
+import { usePlayerStore } from '../../store/usePlayerStore';
+import type { StreamSource, SubtitleTrack } from '../../types/streaming';
+import { useHls } from './useHls';
+import { useMobilePlayer } from '../../hooks/useMobilePlayer';
 
 interface VideoPlayerProps {
-  source: StreamSource | null
-  subtitles: SubtitleTrack[]
-  onReady?: (player: unknown) => void
-  onError?: (error: Error) => void
-  onEnded?: () => void
-  onPause?: () => void
-  onTimeUpdate?: (currentTime: number, duration: number) => void
-  initialTime?: number
-  preferredSubtitleLang?: string
-  onLevelsChange?: (levels: { height: number; bitrate: number }[]) => void
+  source: StreamSource | null;
+  onReady?: (player: unknown) => void;
+  onError?: (error: Error) => void;
+  onEnded?: () => void;
+  onPause?: () => void;
+  onTimeUpdate?: (currentTime: number, duration: number) => void;
+  initialTime?: number;
+  preferredSubtitleLang?: string;
+  onLevelsChange?: (levels: { height: number; bitrate: number }[]) => void;
 }
 
 const QUALITY_HEIGHTS: Record<string, number> = {
@@ -25,11 +24,10 @@ const QUALITY_HEIGHTS: Record<string, number> = {
   '480p': 480,
   '360p': 360,
   '240p': 240,
-}
+};
 
 export function VideoPlayer({
   source,
-  subtitles,
   onReady,
   onError,
   onEnded,
@@ -39,7 +37,7 @@ export function VideoPlayer({
   initialTime = 0,
   preferredSubtitleLang,
 }: VideoPlayerProps) {
-  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null)
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
 
   const {
     isPlaying,
@@ -60,9 +58,10 @@ export function VideoPlayer({
     setAudioTrack,
     audioTrack,
     selectSubtitle,
-  } = usePlayerStore()
+  } = usePlayerStore();
 
   const {
+    hls,
     levels,
     currentLevel,
     setLevel,
@@ -74,273 +73,382 @@ export function VideoPlayer({
   } = useHls(videoElement, source?.url ?? null, {
     referrer: source?.referrer,
     headers: source?.headers,
-  })
+  });
 
-  const callbacksRef = useRef({ onReady, onError, onEnded, onPause, onTimeUpdate })
+  const callbacksRef = useRef({
+    onReady,
+    onError,
+    onEnded,
+    onPause,
+    onTimeUpdate,
+  });
+  callbacksRef.current = { onReady, onError, onEnded, onPause, onTimeUpdate };
 
   const seekBy = (delta: number) => {
-    if (!videoElement) return
-    videoElement.currentTime = Math.max(0, Math.min(videoElement.duration || Infinity, videoElement.currentTime + delta))
-  }
+    if (!videoElement) return;
+    videoElement.currentTime = Math.max(
+      0,
+      Math.min(videoElement.duration || Infinity, videoElement.currentTime + delta)
+    );
+  };
 
-  const mobile = useMobilePlayer({ videoElement, onSeek: seekBy })
-  callbacksRef.current = { onReady, onError, onEnded, onPause, onTimeUpdate }
+  const mobile = useMobilePlayer({ videoElement, onSeek: seekBy });
 
-  const readyFiredRef = useRef(false)
-  const cueBaseTimesRef = useRef(new WeakMap<TextTrackCue, { start: number; end: number }>())
-  const levelsKey = levels.map((l) => `${l.height}-${l.bitrate}`).join(',')
-  const subtitleKey = manifestSubtitleTracks.map((t, i) => `${i}-${t.lang ?? ''}-${t.name ?? ''}`).join(',')
-  const audioKey = manifestAudioTracks.map((t, i) => `${i}-${t.lang ?? ''}-${t.name ?? ''}`).join(',')
+  const readyFiredRef = useRef(false);
+  const lastReportedTimeRef = useRef(0);
+  const cueBaseTimesRef = useRef(
+    new WeakMap<TextTrackCue, { start: number; end: number }>()
+  );
 
+  const levelsKey = levels.map((l) => `${l.height}-${l.bitrate}`).join(',');
+  const subtitleKey = manifestSubtitleTracks
+    .map((t, i) => `${i}-${t.lang ?? ''}-${t.name ?? ''}`)
+    .join(',');
+  const audioKey = manifestAudioTracks
+    .map((t, i) => `${i}-${t.lang ?? ''}-${t.name ?? ''}`)
+    .join(',');
+  const sourceUrl = source?.url ?? null;
+
+  const nativeSubtitleTracks: SubtitleTrack[] = (source?.subtitles ?? []).filter(
+    (track) => !!track.url && !track.url.startsWith('hls:')
+  );
+
+  // ---- Preferred subtitle language (native sidecar tracks) ----
   useEffect(() => {
-    if (!preferredSubtitleLang || subtitles.length === 0) return
-    const match = subtitles.find((track) => track.lang.toLowerCase() === preferredSubtitleLang.toLowerCase())
-    if (match) selectSubtitle(match)
-  }, [preferredSubtitleLang, subtitles, selectSubtitle])
+    if (!preferredSubtitleLang || nativeSubtitleTracks.length === 0) return;
+    const match = nativeSubtitleTracks.find(
+      (track) => track.lang.toLowerCase() === preferredSubtitleLang.toLowerCase()
+    );
+    if (match) selectSubtitle(match);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferredSubtitleLang, subtitleKey, selectSubtitle]);
 
+  // ---- Initialize audio track ONCE per source ----
   useEffect(() => {
-    setAudioTrack(manifestAudioTracks.length > 0 ? 0 : -1)
-  }, [audioKey, setAudioTrack])
+    if (audioTrack !== -1) return;
+    if (manifestAudioTracks.length === 0) return;
+    setAudioTrack(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioKey, audioTrack, setAudioTrack]);
 
+  // ---- Propagate user's audio choice to hls.js ----
   useEffect(() => {
-    if (audioTrack >= 0 && audioTrack < manifestAudioTracks.length) setHlsAudioTrack(audioTrack)
-  }, [audioTrack, audioKey, setHlsAudioTrack, manifestAudioTracks.length])
+    if (audioTrack < 0) return;
+    if (audioTrack >= manifestAudioTracks.length) return;
+    setHlsAudioTrack(audioTrack);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioTrack, audioKey, setHlsAudioTrack]);
 
+  // ---- Register HLS subtitle metadata with the store ----
   useEffect(() => {
-    if (manifestSubtitleTracks.length > 0) {
-      setManifestSubtitles(manifestSubtitleTracks.map((track, index) => ({
+    if (manifestSubtitleTracks.length === 0) return;
+    setManifestSubtitles(
+      manifestSubtitleTracks.map((track, index) => ({
         url: `hls:${index}`,
         lang: track.lang ?? '',
-        label: track.label ?? track.name ?? track.lang ?? `Subtitle ${index + 1}`,
+        label:
+          track.label ?? track.name ?? track.lang ?? `Subtitle ${index + 1}`,
         default: Boolean(track.default),
-      })))
-    }
-    setAudioTracks(manifestAudioTracks)
-  }, [subtitleKey, audioKey])
+      }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtitleKey, setManifestSubtitles]);
 
+  // ---- Register HLS audio metadata with the store ----
   useEffect(() => {
-    if (hlsError) {
-      callbacksRef.current.onError?.(hlsError)
-    }
-  }, [hlsError])
+    setAudioTracks(manifestAudioTracks);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioKey, setAudioTracks]);
 
+  // ---- HLS error → caller ----
   useEffect(() => {
-    if (!onLevelsChange) return
-    onLevelsChange(levels.map((l) => ({ height: l.height, bitrate: l.bitrate })))
-  }, [levelsKey, onLevelsChange])
+    if (hlsError) callbacksRef.current.onError?.(hlsError);
+  }, [hlsError]);
 
+  // ---- Emit available levels ----
   useEffect(() => {
-    if (levels.length === 0) return
+    if (!onLevelsChange) return;
+    onLevelsChange(levels.map((l) => ({ height: l.height, bitrate: l.bitrate })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [levelsKey, onLevelsChange]);
 
+  // ---- Quality selection ----
+  useEffect(() => {
+    if (levels.length === 0) return;
     if (quality === 'auto') {
-      if (currentLevel !== -1) setLevel(-1)
-      return
+      if (currentLevel !== -1) setLevel(-1);
+      return;
     }
+    const target = QUALITY_HEIGHTS[quality];
+    if (target === undefined) return;
+    const index = levels.findIndex((l) => l.height === target);
+    if (index !== -1 && index !== currentLevel) setLevel(index);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quality, levelsKey, currentLevel, setLevel]);
 
-    const target = QUALITY_HEIGHTS[quality]
-    if (target === undefined) return
-
-    const index = levels.findIndex((l) => l.height === target)
-    if (index !== -1 && index !== currentLevel) {
-      setLevel(index)
-    }
-  }, [quality, levelsKey, currentLevel, setLevel])
-
+  // ---- Subtitle offset for NATIVE (non-HLS) sidecar tracks ----
   useEffect(() => {
-    const video = videoElement
-    if (!video || !currentSubtitle || currentSubtitle.url.startsWith('hls:')) return
+    const video = videoElement;
+    if (!video || !currentSubtitle) return;
+    if (currentSubtitle.url.startsWith('hls:')) return;
+
     const applyOffset = () => {
       for (let i = 0; i < video.textTracks.length; i += 1) {
-        const track = video.textTracks[i]
-        if (track.label !== currentSubtitle.label && track.language !== currentSubtitle.lang) continue
-        const cues = track.cues
-        if (!cues) continue
+        const track = video.textTracks[i];
+        if (
+          track.label !== currentSubtitle.label &&
+          track.language !== currentSubtitle.lang
+        )
+          continue;
+        const cues = track.cues;
+        if (!cues) continue;
         for (let j = 0; j < cues.length; j += 1) {
-          const cue = cues[j]
-          const existing = cueBaseTimesRef.current.get(cue)
-          if (!existing) {
-            cueBaseTimesRef.current.set(cue, { start: cue.startTime, end: cue.endTime })
+          const cue = cues[j];
+          if (!cueBaseTimesRef.current.has(cue)) {
+            cueBaseTimesRef.current.set(cue, {
+              start: cue.startTime,
+              end: cue.endTime,
+            });
           }
-          const base = cueBaseTimesRef.current.get(cue)!
-          cue.startTime = Math.max(0, base.start + subtitleOffset)
-          cue.endTime = Math.max(cue.startTime, base.end + subtitleOffset)
+          const base = cueBaseTimesRef.current.get(cue)!;
+          cue.startTime = Math.max(0, base.start + subtitleOffset);
+          cue.endTime = Math.max(cue.startTime, base.end + subtitleOffset);
         }
       }
-    }
-    applyOffset()
-    const timer = window.setInterval(applyOffset, 500)
-    return () => window.clearInterval(timer)
-  }, [videoElement, currentSubtitle, subtitleOffset])
+    };
 
+    applyOffset();
+    const timer = window.setInterval(applyOffset, 500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoElement, currentSubtitle, subtitleOffset]);
+
+  // ---- Subtitle offset for HLS subtitles ----
   useEffect(() => {
-    if (!preferredSubtitleLang || manifestSubtitleTracks.length === 0) return
-    const index = manifestSubtitleTracks.findIndex((track) =>
-      String(track.lang ?? '').toLowerCase() === preferredSubtitleLang.toLowerCase(),
-    )
-    if (index >= 0) setSubtitleTrack(index)
-  }, [preferredSubtitleLang, subtitleKey, setSubtitleTrack])
+    if (!hls) return;
+    if (!currentSubtitle?.url.startsWith('hls:')) return;
 
+    const idx = Number(currentSubtitle.url.slice(4));
+    if (Number.isNaN(idx) || idx < 0) return;
+
+    const applyOffset = () => {
+      const track = (hls as unknown as {
+        subtitleTracks?: Array<{ cues?: TextTrackCue[] }>;
+      }).subtitleTracks?.[idx];
+      const cues: TextTrackCue[] | undefined =
+        track?.cues ??
+        (() => {
+          const video = videoElement;
+          if (!video) return undefined;
+          for (let i = 0; i < video.textTracks.length; i += 1) {
+            const vt = video.textTracks[i];
+            if (vt.mode === 'showing') {
+              const list: TextTrackCue[] = [];
+              const src = vt.cues;
+              if (src) for (let j = 0; j < src.length; j += 1) list.push(src[j]);
+              return list;
+            }
+          }
+          return undefined;
+        })();
+
+      if (!cues) return;
+
+      for (const cue of cues) {
+        if (!cueBaseTimesRef.current.has(cue)) {
+          cueBaseTimesRef.current.set(cue, {
+            start: cue.startTime,
+            end: cue.endTime,
+          });
+        }
+        const base = cueBaseTimesRef.current.get(cue)!;
+        cue.startTime = Math.max(0, base.start + subtitleOffset);
+        cue.endTime = Math.max(cue.startTime, base.end + subtitleOffset);
+      }
+    };
+
+    applyOffset();
+    const timer = window.setInterval(applyOffset, 500);
+    return () => window.clearInterval(timer);
+  }, [hls, currentSubtitle, subtitleOffset, videoElement]);
+
+  // ---- Preferred subtitle language for HLS subtitles ----
+  useEffect(() => {
+    if (!preferredSubtitleLang || manifestSubtitleTracks.length === 0) return;
+    const index = manifestSubtitleTracks.findIndex(
+      (track) =>
+        String(track.lang ?? '').toLowerCase() ===
+        preferredSubtitleLang.toLowerCase()
+    );
+    if (index >= 0) setSubtitleTrack(index);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferredSubtitleLang, subtitleKey, setSubtitleTrack]);
+
+  // ---- Reflect currentSubtitle selection into hls.js ----
   useEffect(() => {
     if (!currentSubtitle) {
-      setSubtitleTrack(-1)
-      return
+      setSubtitleTrack(-1);
+      return;
     }
     if (currentSubtitle.url.startsWith('hls:')) {
-      setSubtitleTrack(Number(currentSubtitle.url.slice(4)))
+      setSubtitleTrack(Number(currentSubtitle.url.slice(4)));
     }
-  }, [currentSubtitle, setSubtitleTrack])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSubtitle, setSubtitleTrack]);
 
+  // ---- Media element event wiring ----
   useEffect(() => {
-    if (audioTrack >= 0) setHlsAudioTrack(audioTrack)
-  }, [audioTrack, setHlsAudioTrack])
-
-  useEffect(() => {
-    const video = videoElement
-    if (!video) return
+    const video = videoElement;
+    if (!video) return;
 
     const handleTimeUpdate = () => {
-      const ct = video.currentTime
-      const dur = video.duration
-      if (typeof ct === 'number') setCurrentTime(ct)
-      if (typeof ct === 'number' && typeof dur === 'number') {
-        callbacksRef.current.onTimeUpdate?.(ct, dur)
+      const ct = video.currentTime;
+      const dur = video.duration;
+      if (typeof ct !== 'number') return;
+
+      callbacksRef.current.onTimeUpdate?.(ct, dur);
+
+      if (Math.abs(ct - lastReportedTimeRef.current) >= 0.5) {
+        lastReportedTimeRef.current = ct;
+        setCurrentTime(ct);
       }
-    }
+    };
 
     const handleLoadedMetadata = () => {
-      const dur = video.duration
-      if (typeof dur === 'number' && dur > 0) setDuration(dur)
+      const dur = video.duration;
+      if (typeof dur === 'number' && dur > 0) setDuration(dur);
       if (initialTime > 0 && Number.isFinite(initialTime)) {
-        const target = Math.min(initialTime, Math.max(0, dur || initialTime))
-        try { video.currentTime = target } catch {}
-      }
-    }
-
-    const handlePlay = () => {
-      setPlaying(true)
-      if (!readyFiredRef.current) {
-        readyFiredRef.current = true
-        callbacksRef.current.onReady?.(video)
-      }
-    }
-
-    const handlePause = () => {
-      setPlaying(false)
-      callbacksRef.current.onPause?.()
-    }
-
-    const handleEnded = () => {
-      setPlaying(false)
-      callbacksRef.current.onEnded?.()
-    }
-
-    const handleError = () => {
-      const err = video.error
-      callbacksRef.current.onError?.(
-        new Error(err?.message || `MediaError code ${err?.code ?? 'unknown'}`),
-      )
-    }
-
-    const handleVolumeChange = () => {
-      const vol = video.volume
-      if (typeof vol === 'number' && Math.abs(vol - volume) > 0.01) {
-        setVolume(vol)
-      }
-    }
-
-    const handleRateChange = () => {
-      const rate = video.playbackRate
-      if (typeof rate === 'number' && rate !== playbackRate) {
-        setPlaybackRate(rate)
-      }
-    }
-
-    video.addEventListener('timeupdate', handleTimeUpdate)
-    video.addEventListener('loadedmetadata', handleLoadedMetadata)
-    video.addEventListener('play', handlePlay)
-    video.addEventListener('pause', handlePause)
-    video.addEventListener('ended', handleEnded)
-    video.addEventListener('error', handleError)
-    video.addEventListener('volumechange', handleVolumeChange)
-    video.addEventListener('ratechange', handleRateChange)
-
-    return () => {
-      video.removeEventListener('timeupdate', handleTimeUpdate)
-      video.removeEventListener('loadedmetadata', handleLoadedMetadata)
-      video.removeEventListener('play', handlePlay)
-      video.removeEventListener('pause', handlePause)
-      video.removeEventListener('ended', handleEnded)
-      video.removeEventListener('error', handleError)
-      video.removeEventListener('volumechange', handleVolumeChange)
-      video.removeEventListener('ratechange', handleRateChange)
-    }
-  }, [videoElement, initialTime, onPause])
-
-  useEffect(() => {
-    const video = videoElement
-    if (!video) return
-
-    if (isPlaying) {
-      if (video.paused) {
-        const promise = video.play()
-        if (promise && typeof promise.catch === 'function') {
-          promise.catch(() => {})
+        const target = Math.min(initialTime, Math.max(0, dur || initialTime));
+        try {
+          video.currentTime = target;
+          lastReportedTimeRef.current = target;
+        } catch {
+          /* ignore */
         }
       }
-    } else if (!video.paused) {
-      video.pause()
-    }
-  }, [isPlaying, videoElement])
+    };
 
+    const handlePlay = () => {
+      setPlaying(true);
+      if (!readyFiredRef.current) {
+        readyFiredRef.current = true;
+        callbacksRef.current.onReady?.(video);
+      }
+    };
+
+    const handlePause = () => {
+      setPlaying(false);
+      callbacksRef.current.onPause?.();
+    };
+
+    const handleEnded = () => {
+      setPlaying(false);
+      callbacksRef.current.onEnded?.();
+    };
+
+    const handleError = () => {
+      const err = video.error;
+      callbacksRef.current.onError?.(
+        new Error(err?.message || `MediaError code ${err?.code ?? 'unknown'}`)
+      );
+    };
+
+    const handleVolumeChange = () => {
+      const vol = video.volume;
+      if (typeof vol === 'number' && Math.abs(vol - volume) > 0.01)
+        setVolume(vol);
+    };
+
+    const handleRateChange = () => {
+      const rate = video.playbackRate;
+      if (typeof rate === 'number' && rate !== playbackRate)
+        setPlaybackRate(rate);
+    };
+
+    video.addEventListener('timeupdate', handleTimeUpdate);
+    video.addEventListener('loadedmetadata', handleLoadedMetadata);
+    video.addEventListener('play', handlePlay);
+    video.addEventListener('pause', handlePause);
+    video.addEventListener('ended', handleEnded);
+    video.addEventListener('error', handleError);
+    video.addEventListener('volumechange', handleVolumeChange);
+    video.addEventListener('ratechange', handleRateChange);
+
+    return () => {
+      video.removeEventListener('timeupdate', handleTimeUpdate);
+      video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      video.removeEventListener('play', handlePlay);
+      video.removeEventListener('pause', handlePause);
+      video.removeEventListener('ended', handleEnded);
+      video.removeEventListener('error', handleError);
+      video.removeEventListener('volumechange', handleVolumeChange);
+      video.removeEventListener('ratechange', handleRateChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoElement, initialTime, onPause]);
+
+  // ---- isPlaying → play/pause ----
   useEffect(() => {
-    const video = videoElement
-    if (!video || !source) return
+    const video = videoElement;
+    if (!video) return;
+    if (isPlaying) {
+      if (video.paused) {
+        const promise = video.play();
+        if (promise && typeof promise.catch === 'function') promise.catch(() => {});
+      }
+    } else if (!video.paused) {
+      video.pause();
+    }
+  }, [isPlaying, videoElement]);
+
+  // ---- Autoplay on source change if store says playing ----
+  useEffect(() => {
+    const video = videoElement;
+    if (!video || !source) return;
 
     const startIfPlaying = () => {
       if (usePlayerStore.getState().isPlaying && video.paused) {
-        const promise = video.play()
-        if (promise && typeof promise.catch === 'function') {
-          promise.catch(() => {})
-        }
+        const promise = video.play();
+        if (promise && typeof promise.catch === 'function') promise.catch(() => {});
       }
-    }
+    };
 
-    video.addEventListener('loadedmetadata', startIfPlaying)
-    return () => video.removeEventListener('loadedmetadata', startIfPlaying)
-  }, [videoElement, source])
+    video.addEventListener('loadedmetadata', startIfPlaying);
+    return () => video.removeEventListener('loadedmetadata', startIfPlaying);
+  }, [videoElement, source]);
+
+  // ---- Store → element sync ----
+  useEffect(() => {
+    const video = videoElement;
+    if (!video) return;
+    if (Math.abs(video.volume - volume) > 0.01) video.volume = volume;
+  }, [volume, videoElement]);
 
   useEffect(() => {
-    const video = videoElement
-    if (!video) return
-    if (Math.abs(video.volume - volume) > 0.01) {
-      video.volume = volume
-    }
-  }, [volume, videoElement])
+    const video = videoElement;
+    if (!video) return;
+    if (video.playbackRate !== playbackRate) video.playbackRate = playbackRate;
+  }, [playbackRate, videoElement]);
 
+  // ---- Reset on source change ----
   useEffect(() => {
-    const video = videoElement
-    if (!video) return
-    if (video.playbackRate !== playbackRate) {
-      video.playbackRate = playbackRate
-    }
-  }, [playbackRate, videoElement])
-
-  useEffect(() => {
-    readyFiredRef.current = false
-  }, [source])
+    readyFiredRef.current = false;
+    lastReportedTimeRef.current = 0;
+    cueBaseTimesRef.current = new WeakMap();
+  }, [sourceUrl]);
 
   return (
-    <div className="w-full aspect-video bg-black">
+    <div className={`w-full aspect-video bg-black subtitle-style-${subtitleStyle}`}>
       <video
         ref={setVideoElement}
-        className={`w-full h-full subtitle-style-${subtitleStyle}`}
+        className="w-full h-full"
         onTouchStart={mobile.onTouchStart}
         onTouchEnd={mobile.onTouchEnd}
         playsInline
         controls
         crossOrigin="anonymous"
       >
-        {subtitles.filter((track) => !track.url.startsWith('hls:')).map((track) => (
+        {nativeSubtitleTracks.map((track) => (
           <track
             key={track.url}
             kind="subtitles"
@@ -351,17 +459,26 @@ export function VideoPlayer({
           />
         ))}
       </video>
+
       {mobile.isMobile && mobile.dataSaverRecommended && (
         <div className="mobile-data-saver" role="status">
           <span>Data Saver is enabled.</span>
-          <button type="button" onClick={() => setQuality('480p')}>Use 480p</button>
+          <button type="button" onClick={() => setQuality('480p')}>
+            Use 480p
+          </button>
         </div>
       )}
+
       {mobile.isMobile && mobile.pipSupported && (
-        <button type="button" className="mobile-pip-button" onClick={() => void mobile.enterPip()} aria-label="Picture in Picture">
+        <button
+          type="button"
+          className="mobile-pip-button"
+          onClick={() => void mobile.enterPip()}
+          aria-label="Picture in Picture"
+        >
           PiP
         </button>
       )}
     </div>
-  )
+  );
 }

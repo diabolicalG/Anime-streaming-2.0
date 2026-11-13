@@ -8,6 +8,7 @@ import {
   STREAM_PROXY_TOO_LARGE,
   SEGMENT_TIMEOUT_MS,
   decodeToken,
+  decodeProxyHeaders,
   isHostAllowed,
   isRefAllowed,
   fetchUpstream,
@@ -29,34 +30,32 @@ const FORWARDED_RESPONSE_HEADERS = [
   'cache-control',
 ];
 
-function fail(res: Response, status: number, code: string, message: string): void {
-  res.status(status).json({
-    success: false,
-    error: { code, message },
-  });
+function fail(
+  res: Response,
+  status: number,
+  code: string,
+  message: string
+): void {
+  res.status(status).json({ success: false, error: { code, message } });
 }
 
 function boundRange(req: Request): string | undefined {
-  const raw = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-  if (raw === undefined) {
-    return undefined;
-  }
-  if (raw.length > MAX_RANGE_LENGTH) {
-    return undefined;
-  }
-  if (!RANGE_PATTERN.test(raw)) {
-    return undefined;
-  }
+  const raw =
+    typeof req.headers.range === 'string' ? req.headers.range : undefined;
+  if (raw === undefined) return undefined;
+  if (raw.length > MAX_RANGE_LENGTH) return undefined;
+  if (!RANGE_PATTERN.test(raw)) return undefined;
   return raw;
 }
 
-export const streamProxyHandler = async (req: Request, res: Response): Promise<void> => {
+export const streamProxyHandler = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
   const controller = new AbortController();
 
   const onClose = (): void => {
-    if (!res.writableFinished) {
-      controller.abort();
-    }
+    if (!res.writableFinished) controller.abort();
   };
   res.on('close', onClose);
 
@@ -78,31 +77,36 @@ export const streamProxyHandler = async (req: Request, res: Response): Promise<v
     if (parsedSrc.protocol !== 'http:' && parsedSrc.protocol !== 'https:') {
       throw new StreamProxyError(
         STREAM_PROXY_BAD_URL,
-        'src protocol must be http or https',
+        'src protocol must be http or https'
       );
     }
     if (!isHostAllowed(parsedSrc.hostname)) {
       throw new StreamProxyError(
         STREAM_PROXY_HOST_NOT_ALLOWED,
-        `Host not in allowlist: ${parsedSrc.hostname}`,
+        `Host not in allowlist: ${parsedSrc.hostname}`
       );
     }
 
-    let decodedRef: string | undefined;
-    const rawRef = req.query.ref;
-    if (typeof rawRef === 'string' && rawRef.length > 0) {
-      decodedRef = decodeToken(rawRef);
-      if (!isRefAllowed(decodedRef)) {
+    // Read the raw ref token. It may be either:
+    //   - a JSON header bundle { referer, 'x-embed', origin } (new)
+    //   - a plain referer URL string (legacy)
+    const rawRef =
+      typeof req.query.ref === 'string' && req.query.ref.length > 0
+        ? req.query.ref
+        : undefined;
+
+    // Validate the referer host (whichever form it is).
+    if (rawRef) {
+      const bundle = decodeProxyHeaders(rawRef);
+      if (bundle.referer && !isRefAllowed(bundle.referer)) {
         throw new StreamProxyError(
           STREAM_PROXY_BAD_TOKEN,
-          'Referrer host is not allowed',
+          'Referrer host is not allowed'
         );
       }
-    } else if (rawRef !== undefined) {
-      throw new StreamProxyError(STREAM_PROXY_BAD_TOKEN, 'Invalid ref parameter');
     }
 
-    const upstreamRes = await fetchUpstream(decodedSrc, decodedRef, {
+    const upstreamRes = await fetchUpstream(decodedSrc, rawRef, {
       range: boundRange(req),
       signal: controller.signal,
       timeoutMs: SEGMENT_TIMEOUT_MS,
@@ -120,7 +124,7 @@ export const streamProxyHandler = async (req: Request, res: Response): Promise<v
         res,
         502,
         'STREAM_PROXY_UPSTREAM_ERROR',
-        `Upstream returned ${upstreamRes.status}`,
+        `Upstream returned ${upstreamRes.status}`
       );
       return;
     }
@@ -129,7 +133,7 @@ export const streamProxyHandler = async (req: Request, res: Response): Promise<v
 
     if (kind === 'manifest') {
       const text = await readManifestText(upstreamRes);
-      const rewritten = rewriteManifest(text, decodedSrc, decodedRef);
+      const rewritten = rewriteManifest(text, decodedSrc, rawRef);
 
       res.off('close', onClose);
 
@@ -143,7 +147,7 @@ export const streamProxyHandler = async (req: Request, res: Response): Promise<v
     if (!upstreamRes.body) {
       throw new StreamProxyError(
         'STREAM_PROXY_UPSTREAM_ERROR',
-        'Upstream returned an empty body',
+        'Upstream returned an empty body'
       );
     }
 
@@ -154,34 +158,27 @@ export const streamProxyHandler = async (req: Request, res: Response): Promise<v
       }
     }
 
-    const upstreamType = (upstreamRes.headers.get('content-type') ?? '').toLowerCase();
+    const upstreamType = (
+      upstreamRes.headers.get('content-type') ?? ''
+    ).toLowerCase();
     if (upstreamType.startsWith('video/') || upstreamType.startsWith('audio/')) {
       res.setHeader('Content-Type', upstreamType);
     } else {
-      // Some segment CDNs label MPEG-TS as image/jpeg. Browsers and
-      // hls.js reject non-media content types, so force a video MIME.
       res.setHeader('Content-Type', 'video/mp2t');
     }
 
     res.status(upstreamRes.status);
 
     const nodeStream = Readable.fromWeb(
-      upstreamRes.body as unknown as import('node:stream/web').ReadableStream,
+      upstreamRes.body as unknown as import('node:stream/web').ReadableStream
     );
     nodeStream.on('error', () => {
-      // Swallow post-pipeline aborts. If the client disconnected,
-      // controller.abort() fires after pipeline() has already
-      // resolved. Node would otherwise crash on the unhandled
-      // 'error' event. The error is expected in that path and
-      // there is nothing to recover.
+      /* swallow post-pipeline aborts */
     });
 
     try {
       await pipeline(nodeStream, res);
-    } catch (streamError) {
-      // If the client disconnected or the upstream timed out, we cannot
-      // recover. Log nothing sensitive, clean up the close listener,
-      // and destroy the response if headers have not already been sent.
+    } catch {
       res.off('close', onClose);
       if (!res.headersSent) {
         res.status(502).json({
@@ -197,9 +194,7 @@ export const streamProxyHandler = async (req: Request, res: Response): Promise<v
       return;
     }
   } catch (error) {
-    if (res.headersSent || res.writableEnded) {
-      return;
-    }
+    if (res.headersSent || res.writableEnded) return;
     res.off('close', onClose);
 
     if (error instanceof StreamProxyError) {
@@ -227,7 +222,7 @@ export const streamProxyHandler = async (req: Request, res: Response): Promise<v
       res,
       502,
       'STREAM_PROXY_UPSTREAM_ERROR',
-      'Failed to proxy upstream stream',
+      'Failed to proxy upstream stream'
     );
   }
 };

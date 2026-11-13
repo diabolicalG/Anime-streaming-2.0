@@ -3,7 +3,7 @@ export interface AniListMedia {
   idMal?: number;
   title: {
     romaji: string;
-    english?: string;
+    english?: string | null;
     native: string;
     userPreferred: string;
   };
@@ -11,45 +11,55 @@ export interface AniListMedia {
   coverImage: {
     large: string;
     medium: string;
-    extraLarge?: string;
-    color?: string;
+    extraLarge?: string | null;
+    color?: string | null;
   };
-  bannerImage?: string;
-  description: string;
+  bannerImage?: string | null;
+  description?: string | null;
   status: 'FINISHED' | 'RELEASING' | 'NOT_YET_RELEASED' | 'CANCELLED' | 'HIATUS';
-  format: 'TV' | 'TV_SHORT' | 'MOVIE' | 'SPECIAL' | 'OVA' | 'ONA' | 'MUSIC' | 'MANGA' | 'NOVEL' | 'ONE_SHOT';
-  episodes?: number;
-  duration?: number;
-  season?: 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL';
-  seasonYear?: number;
+  format:
+    | 'TV'
+    | 'TV_SHORT'
+    | 'MOVIE'
+    | 'SPECIAL'
+    | 'OVA'
+    | 'ONA'
+    | 'MUSIC'
+    | 'MANGA'
+    | 'NOVEL'
+    | 'ONE_SHOT';
+  episodes?: number | null;
+  duration?: number | null;
+  season?: 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL' | null;
+  seasonYear?: number | null;
   genres: string[];
-  averageScore?: number;
-  meanScore?: number;
-  popularity?: number;
+  averageScore?: number | null;
+  meanScore?: number | null;
+  popularity?: number | null;
   startDate?: {
-    year?: number;
-    month?: number;
-    day?: number;
-  };
+    year?: number | null;
+    month?: number | null;
+    day?: number | null;
+  } | null;
   endDate?: {
-    year?: number;
-    month?: number;
-    day?: number;
-  };
+    year?: number | null;
+    month?: number | null;
+    day?: number | null;
+  } | null;
   studios?: {
     nodes: Array<{ name: string }>;
-  };
+  } | null;
   trailer?: {
-    id?: string;
-    site?: string;
-    thumbnail?: string;
-  };
+    id?: string | null;
+    site?: string | null;
+    thumbnail?: string | null;
+  } | null;
   recommendations?: {
     nodes: Array<{
-      mediaRecommendation: AniListMedia;
-      rating?: number;
+      mediaRecommendation: AniListMedia | null;  // ← the fix
+      rating?: number | null;
     }>;
-  };
+  } | null;
 }
 
 export interface AniListPageInfo {
@@ -89,16 +99,31 @@ export interface AniListRecommendationsResponse {
   Media: {
     recommendations: {
       nodes: Array<{
-        mediaRecommendation: AniListMedia;
-        rating?: number;
+        mediaRecommendation: AniListMedia | null;  // ← also fixed
+        rating?: number | null;
       }>;
     };
   };
 }
 
 export type MediaSeason = 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL';
-export type MediaStatus = 'FINISHED' | 'RELEASING' | 'NOT_YET_RELEASED' | 'CANCELLED' | 'HIATUS';
-export type MediaFormat = 'TV' | 'TV_SHORT' | 'MOVIE' | 'SPECIAL' | 'OVA' | 'ONA' | 'MUSIC' | 'MANGA' | 'NOVEL' | 'ONE_SHOT';
+export type MediaStatus =
+  | 'FINISHED'
+  | 'RELEASING'
+  | 'NOT_YET_RELEASED'
+  | 'CANCELLED'
+  | 'HIATUS';
+export type MediaFormat =
+  | 'TV'
+  | 'TV_SHORT'
+  | 'MOVIE'
+  | 'SPECIAL'
+  | 'OVA'
+  | 'ONA'
+  | 'MUSIC'
+  | 'MANGA'
+  | 'NOVEL'
+  | 'ONE_SHOT';
 
 export interface AniListSearchResult {
   media: AniListMedia[];
@@ -122,6 +147,6 @@ export interface AniListBrowseResult {
 export interface AniListRecommendationsResult {
   recommendations: Array<{
     media: AniListMedia;
-    rating?: number;
+    rating?: number | null;
   }>;
 }

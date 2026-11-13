@@ -26,7 +26,7 @@ export function AnimeCard({ anime, compact = false }: { anime: AniListMedia; com
         </div>
         <div className="kuro-card-body">
           <h3>{anime.title.userPreferred}</h3>
-          <p>{anime.episodes ?? '—'} episodes · {anime.status.replaceAll('_', ' ')}</p>
+          <p>{anime.episodes ?? '—'} episodes · {anime.status.replace(/_/g, ' ')}</p>
         </div>
       </a>
       {!compact && (

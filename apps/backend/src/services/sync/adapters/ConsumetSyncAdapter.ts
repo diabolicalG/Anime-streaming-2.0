@@ -31,13 +31,13 @@ export class ConsumetSyncAdapter {
             if (!existing) {
               catalog.push({
                 providerAnimeId: result.id,
-                title: result.title,
-                synonyms: [], // ProviderSearchResult doesn't have synonyms
-                image: result.image,
-                type: result.type,
+                title: result.title ?? '',
+                synonyms: [],
+                image: result.image ?? '',
+                type: result.type ?? 'TV',
                 status: result.status ?? 'unknown',
-                episodeCount: result.episodes,
-                genres: [], // ProviderSearchResult doesn't have genres
+                episodeCount: result.episodes ?? 0,
+                genres: [],
               });
             }
           }
