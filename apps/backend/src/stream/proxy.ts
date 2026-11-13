@@ -1,4 +1,5 @@
 import { env } from '../config/env';
+import { fetch as wreqFetch } from 'wreq-js';
 
 export const MANIFEST_TIMEOUT_MS = 10000;
 export const SEGMENT_TIMEOUT_MS = 30000;
@@ -86,7 +87,7 @@ export function decodeProxyHeaders(refToken: string | undefined): ProxyHeaders {
       return parsed as ProxyHeaders;
     }
   } catch {
-    // Not JSON — treat as legacy plain referer URL
+    // Not JSON – treat as legacy plain referer URL
   }
   return { referer: decoded };
 }
@@ -156,9 +157,10 @@ export function combineSignals(
 }
 
 /**
- * Fetch upstream. `refToken` is the raw `ref` query param — either a
- * JSON header bundle { referer, 'x-embed', origin } or a legacy plain
- * referer URL string. Both forms are handled.
+ * Fetch upstream using wreq-js with a Chrome TLS fingerprint.
+ * Cloudflare‑protected CDNs (seiryuu.vid-cdn.xyz) block Node's native fetch
+ * because of its JA3/JA4 fingerprint. wreq-js makes the handshake look like
+ * real Chrome, which passes the check without a challenge.
  */
 export async function fetchUpstream(
   url: string,
@@ -191,12 +193,14 @@ export async function fetchUpstream(
   if (bundle['x-embed']) headers['X-Embed'] = bundle['x-embed'];
   if (init?.range) headers.Range = init.range;
 
-  return globalThis.fetch(url, {
+  return wreqFetch(url, {
     method: 'GET',
     headers,
     signal,
     redirect: 'manual',
-  });
+    browser: 'chrome_149',
+    os: 'windows',
+  }) as unknown as Promise<Response>;
 }
 
 export async function peekResponseIsManifest(res: Response): Promise<boolean> {

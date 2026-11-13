@@ -21,3 +21,4 @@ dist-ssr/
 .vercel
 .netlify
 .aider*
+apps/kuhi-api/.venv/

@@ -1,25 +1,41 @@
-import { useParams, Link } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState, lazy } from 'react';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState, lazy } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ThumbsUp,
+  ThumbsDown,
+  Server as ServerIcon,
+  Bookmark,
+  BookmarkCheck,
+  CheckCircle2,
+  Info,
+} from 'lucide-react';
 import { api } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useAnimeDetail } from '../hooks/useAnime';
 import { useEpisodeNavigation } from '../hooks/useEpisodeNavigation';
 import { useAuth } from '../hooks/useAuth';
 import { useWatchHistory } from '../hooks/useWatchHistory';
-import { EpisodeRail } from '../components/watch/EpisodeRail';
+import { useProviderMapping } from '../hooks/useProviderMapping';
+import { useAnimeInfo } from '../hooks/useStream';
+import { useEpisodeReactions } from '../hooks/useEpisodeReactions';
 import { QualitySelector } from '../components/watch/QualitySelector';
 import { SourceSelector } from '../components/watch/SourceSelector';
 import { SubtitleMenu } from '../components/watch/SubtitleMenu';
 import { ResumePrompt } from '../components/watch/ResumePrompt';
 import { AutoNextOverlay } from '../components/watch/AutoNextOverlay';
-import type { StreamSource } from '../types/streaming';
+import { AnimeRail } from '../components/ui/AnimeCard';
+import type { StreamSource, AniListMedia } from '../types/streaming';
 
 const VideoPlayer = lazy(() =>
   import('../components/player/VideoPlayer').then((module) => ({
     default: module.VideoPlayer,
   }))
 );
+
+const CHUNK_SIZE = 100;
 
 function cleanDescription(s: string | null | undefined): string {
   if (!s) return '';
@@ -31,6 +47,7 @@ export default function WatchPage() {
     anilistId: string;
     episode: string;
   }>();
+  const navigate = useNavigate();
   const epNum = Number(episode);
   const animeIdNum = anilistId ? Number(anilistId) : 0;
 
@@ -47,6 +64,16 @@ export default function WatchPage() {
   const [levels, setLevels] = useState<{ height: number; bitrate: number }[]>(
     []
   );
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [jumpValue, setJumpValue] = useState('');
+  const [chunkIndex, setChunkIndex] = useState(0);
+  const [savingList, setSavingList] = useState<'idle' | 'saving' | 'saved'>(
+    'idle'
+  );
+
+  const { reactions, setReaction } = useEpisodeReactions(animeIdNum, epNum);
+  const mine = reactions.data?.mine ?? null;
 
   const anime = useAnimeDetail(animeIdNum);
   const epCount = anime.data?.episodes ?? null;
@@ -64,13 +91,11 @@ export default function WatchPage() {
     retry: 1,
   });
 
-  // Clear sources immediately on episode change so the old video doesn't flash.
   useEffect(() => {
     setSources([]);
     setSourcesState([]);
   }, [animeIdNum, epNum, setSources]);
 
-  // Populate the store once sources arrive.
   useEffect(() => {
     if (!data || data.length === 0) return;
     setSourcesState(data);
@@ -95,7 +120,6 @@ export default function WatchPage() {
   const [resumeHandled, setResumeHandled] = useState(false);
   const [initialTimeForEpisode, setInitialTimeForEpisode] = useState(0);
 
-  // Capture resume position from history when it loads — before we clear sources.
   useEffect(() => {
     const saved = history.history.data;
     if (!resumeHandled && saved && saved.position > 10 && !saved.completed) {
@@ -108,15 +132,14 @@ export default function WatchPage() {
     }
   }, [history.history.data, resumeHandled]);
 
-  // Reset everything on episode change.
   useEffect(() => {
     setResumeOpen(false);
     setResumeHandled(false);
     setInitialTimeForEpisode(0);
     setShowAutoNext(false);
+    setSavingList('idle');
   }, [animeIdNum, epNum]);
 
-  // ---- Watch history: throttled save ----
   const lastSavedPositionRef = useRef(0);
   useEffect(() => {
     if (!user) return;
@@ -133,7 +156,6 @@ export default function WatchPage() {
     return () => window.clearTimeout(timer);
   }, [currentTime, duration, user, animeIdNum, epNum, history.save]);
 
-  // ---- Save final position on unmount ----
   const latestRef = useRef({ currentTime: 0, duration: 0, epNum: 0 });
   useEffect(() => {
     latestRef.current = { currentTime, duration, epNum };
@@ -193,7 +215,6 @@ export default function WatchPage() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [showAutoNext, handleAutoNextCancel]);
 
-  // ---- Body scroll lock while ResumePrompt is open ----
   useEffect(() => {
     if (!resumeOpen) return;
     const prev = document.body.style.overflow;
@@ -202,6 +223,91 @@ export default function WatchPage() {
       document.body.style.overflow = prev;
     };
   }, [resumeOpen]);
+
+  // ---- Episode list (for the jump panel + horizontal strip) ----
+  const { data: mapping } = useProviderMapping(animeIdNum);
+  const providerId = mapping?.providerId ?? null;
+  const { data: animeInfo } = useAnimeInfo(providerId);
+  const fallbackTotal = epCount ?? animeInfo?.episodesList?.length ?? 12;
+  const allEpisodeNumbers = useMemo(
+    () => Array.from({ length: fallbackTotal }, (_, i) => i + 1),
+    [fallbackTotal]
+  );
+
+  const chunks = useMemo(() => {
+    const result: { start: number; end: number }[] = [];
+    for (let i = 0; i < allEpisodeNumbers.length; i += CHUNK_SIZE) {
+      result.push({
+        start: allEpisodeNumbers[i],
+        end: Math.min(allEpisodeNumbers[i] + CHUNK_SIZE - 1, fallbackTotal),
+      });
+    }
+    return result.length > 0 ? result : [{ start: 1, end: fallbackTotal }];
+  }, [allEpisodeNumbers, fallbackTotal]);
+
+  useEffect(() => {
+    const idx = chunks.findIndex((c) => epNum >= c.start && epNum <= c.end);
+    if (idx >= 0) setChunkIndex(idx);
+  }, [epNum, chunks]);
+
+  const visibleEpisodes = useMemo(() => {
+    const c = chunks[chunkIndex] ?? chunks[0];
+    return allEpisodeNumbers.filter((n) => n >= c.start && n <= c.end);
+  }, [allEpisodeNumbers, chunks, chunkIndex]);
+
+  const handleJumpGo = () => {
+    const n = Number(jumpValue);
+    if (Number.isFinite(n) && n >= 1 && n <= fallbackTotal) {
+      navigate(`/watch/${anilistId}/${n}`);
+      setJumpValue('');
+    }
+  };
+
+  // ---- Watchlist ----
+  const addToWatchlist = async () => {
+    if (!user) {
+      navigate(`/login?from=${encodeURIComponent(`/watch/${anilistId}/${epNum}`)}`);
+      return;
+    }
+    setSavingList('saving');
+    try {
+      await api.post('/api/user/watchlist', { animeId: animeIdNum, status: 'PLANNING' });
+      setSavingList('saved');
+    } catch {
+      setSavingList('idle');
+    }
+  };
+
+  const toggleCompleted = () => {
+    if (!user) return;
+    const isCompleted = history.history.data?.completed === true;
+    history.save.mutate({
+      position: isCompleted ? currentTime : duration || currentTime,
+      completed: !isCompleted,
+    });
+  };
+
+  // ---- Franchise + recommendations ----
+  const franchise: AniListMedia[] = useMemo(() => {
+    const edges = anime.data?.relations?.edges ?? [];
+    return edges
+      .filter((e) =>
+        ['PREQUEL', 'SEQUEL', 'SIDE_STORY', 'PARENT', 'ALTERNATIVE'].includes(
+          e.relationType
+        )
+      )
+      .map((e) => e.node)
+      .filter((m): m is AniListMedia => m != null);
+  }, [anime.data?.relations?.edges]);
+
+  const recommendations: AniListMedia[] = useMemo(() => {
+    const nodes = anime.data?.recommendations?.nodes ?? [];
+    return nodes
+      .map((n) => n.mediaRecommendation)
+      .filter((m): m is AniListMedia => m != null);
+  }, [anime.data?.recommendations?.nodes]);
+
+  const isCompleted = history.history.data?.completed === true;
 
   // ---- Loading ----
   if (isLoading) {
@@ -243,86 +349,268 @@ export default function WatchPage() {
     );
   }
 
+  const title =
+    anime.data?.title?.userPreferred ?? anime.data?.title?.romaji ?? 'Unknown';
+  const coverImg = anime.data?.coverImage?.large ?? anime.data?.coverImage?.medium;
+
   return (
     <div className="kuro-watch-shell">
-      <div>
-        <div className="kuro-player-frame">
-          <VideoPlayer
-            source={currentSource}
-            initialTime={initialTimeForEpisode}
-            preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
-            onEnded={handleEnded}
-            onPause={() => {
-              if (user && currentTime > 0) {
-                history.save.mutate({
-                  position: currentTime,
-                  completed: duration > 0 && currentTime / duration >= 0.9,
-                });
-              }
-            }}
-            onTimeUpdate={(time) => setCurrentTime(time)}
-            onLevelsChange={setLevels}
-          />
-          <AutoNextOverlay
-            visible={showAutoNext && nextEpisode != null}
-            secondsRemaining={secondsRemaining}
-            nextEpisodeTitle={nextEpisodeTitle}
-            nextEpisodeNumber={nextEpisode}
-            onPlayNow={handleAutoNextPlayNow}
-            onCancel={handleAutoNextCancel}
-          />
-        </div>
-        <section className="watch-controls">
-          <div className="watch-controls-row">
-            <QualitySelector availableLevels={levels} />
-            <SubtitleMenu />
+      <div className="kuro-watch-grid">
+        {/* ---- Main column ---- */}
+        <div>
+          <div className="kuro-player-frame">
+            <VideoPlayer
+              source={currentSource}
+              initialTime={initialTimeForEpisode}
+              preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
+              onEnded={handleEnded}
+              onPause={() => {
+                if (user && currentTime > 0) {
+                  history.save.mutate({
+                    position: currentTime,
+                    completed: duration > 0 && currentTime / duration >= 0.9,
+                  });
+                }
+              }}
+              onTimeUpdate={(time) => setCurrentTime(time)}
+              onLevelsChange={setLevels}
+            />
+            <AutoNextOverlay
+              visible={showAutoNext && nextEpisode != null}
+              secondsRemaining={secondsRemaining}
+              nextEpisodeTitle={nextEpisodeTitle}
+              nextEpisodeNumber={nextEpisode}
+              onPlayNow={handleAutoNextPlayNow}
+              onCancel={handleAutoNextCancel}
+            />
           </div>
-          <details className="watch-sources-details">
-            <summary>Sources</summary>
-            <SourceSelector onRetry={() => refetch()} />
-          </details>
-        </section>
-        <section className="kuro-section">
-          <h1 className="text-2xl font-bold text-white">
-            {anime.isLoading
-              ? 'Loading…'
-              : anime.data?.title?.userPreferred ??
-                anime.data?.title?.romaji ??
-                'Unknown'}
-          </h1>
-          <p className="text-muted text-sm">Episode {epNum}</p>
-          {anime.data?.description && (
-            <p className="text-sm leading-relaxed text-gray-300">
-              {cleanDescription(anime.data.description)}
-            </p>
+
+          <section className="watch-controls">
+            <div className="watch-controls-row">
+              <QualitySelector availableLevels={levels} />
+              <SubtitleMenu />
+            </div>
+          </section>
+
+          <section className="kuro-section" style={{ marginTop: 20 }}>
+            <h1 className="text-2xl font-bold text-white">
+              {title} <span className="text-muted" style={{ fontWeight: 400, fontSize: 14 }}>· Episode {epNum}</span>
+            </h1>
+
+            {/* ---- Action row ---- */}
+            <div className="kuro-watch-actions">
+              <div className="kuro-watch-action-group">
+                <button
+                  type="button"
+                  className={mine === 'LIKE' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                  onClick={() => setReaction.mutate(mine === 'LIKE' ? null : 'LIKE')}
+                  title="Like"
+                >
+                  <ThumbsUp size={14} /> {reactions.data?.likes ?? 0}
+                </button>
+                <button
+                  type="button"
+                  className={mine === 'DISLIKE' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                  onClick={() => setReaction.mutate(mine === 'DISLIKE' ? null : 'DISLIKE')}
+                  title="Dislike"
+                >
+                  <ThumbsDown size={14} /> {reactions.data?.dislikes ?? 0}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className={sourcesOpen ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                onClick={() => setSourcesOpen((v) => !v)}
+              >
+                <ServerIcon size={14} /> Server
+              </button>
+
+              <button
+                type="button"
+                className="kuro-watch-action"
+                title="Sub/Dub — not yet split by language in this build"
+              >
+                SUB <span style={{ opacity: 0.4 }}>/ DUB</span>
+              </button>
+
+              <button
+                type="button"
+                className={savingList !== 'idle' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                onClick={() => void addToWatchlist()}
+                disabled={savingList === 'saving'}
+              >
+                {savingList === 'saved' ? <BookmarkCheck size={14} /> : <Bookmark size={14} />}
+                {savingList === 'saved' ? 'In your watchlist' : 'Watchlist'}
+              </button>
+
+              {user && (
+                <button
+                  type="button"
+                  className={isCompleted ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                  onClick={toggleCompleted}
+                >
+                  <CheckCircle2 size={14} /> {isCompleted ? 'Completed' : 'Mark completed'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={detailsOpen ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                onClick={() => setDetailsOpen((v) => !v)}
+              >
+                <Info size={14} /> Details
+              </button>
+            </div>
+
+            {sourcesOpen && (
+              <div className="watch-sources-details" style={{ marginTop: 8 }}>
+                <SourceSelector onRetry={() => refetch()} />
+              </div>
+            )}
+
+            {anime.data?.description && (
+              <p className="text-sm leading-relaxed text-gray-300" style={{ marginTop: 10 }}>
+                {cleanDescription(anime.data.description)}
+              </p>
+            )}
+
+            {detailsOpen && anime.data && (
+              <div className="kuro-chip-row">
+                <span className="kuro-chip">{anime.data.format}</span>
+                <span className="kuro-chip">{anime.data.status.replace(/_/g, ' ')}</span>
+                {anime.data.season && (
+                  <span className="kuro-chip">{anime.data.season} {anime.data.seasonYear}</span>
+                )}
+                {anime.data.studios?.nodes?.[0] && (
+                  <span className="kuro-chip">{anime.data.studios.nodes[0].name}</span>
+                )}
+                {anime.data.averageScore ? (
+                  <span className="kuro-chip">★ {(anime.data.averageScore / 10).toFixed(1)}</span>
+                ) : null}
+              </div>
+            )}
+          </section>
+
+          {/* ---- Jump to episode ---- */}
+          <div className="kuro-jump-panel">
+            <div className="kuro-jump-panel-head">
+              <h3>Jump to Episode</h3>
+              <div className="kuro-jump-panel-find">
+                {chunks.length > 1 && (
+                  <select
+                    value={chunkIndex}
+                    onChange={(e) => setChunkIndex(Number(e.target.value))}
+                  >
+                    {chunks.map((c, i) => (
+                      <option key={i} value={i}>
+                        {String(c.start).padStart(3, '0')}-{String(c.end).padStart(3, '0')}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <input
+                  type="number"
+                  placeholder="Find number"
+                  value={jumpValue}
+                  onChange={(e) => setJumpValue(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleJumpGo()}
+                />
+                <button type="button" onClick={handleJumpGo}>
+                  Go
+                </button>
+              </div>
+            </div>
+            <div className="kuro-jump-grid">
+              {visibleEpisodes.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={n === epNum ? 'kuro-jump-cell is-current' : 'kuro-jump-cell'}
+                  onClick={() => navigate(`/watch/${anilistId}/${n}`)}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* ---- Horizontal episode strip ---- */}
+          <section className="kuro-section">
+            <div className="kuro-section-head">
+              <div>
+                <div className="kuro-eyebrow">EPISODES</div>
+                <h2>{fallbackTotal} total</h2>
+              </div>
+            </div>
+            <div className="kuro-episode-strip-track">
+              {allEpisodeNumbers.slice(0, 24).map((n) => (
+                <div
+                  key={n}
+                  className={n === epNum ? 'kuro-episode-strip-card is-current' : 'kuro-episode-strip-card'}
+                  onClick={() => navigate(`/watch/${anilistId}/${n}`)}
+                >
+                  <div className="kuro-episode-strip-thumb">
+                    {coverImg && <img src={coverImg} alt={`Episode ${n}`} loading="lazy" />}
+                    <div className="kuro-card-scrim" />
+                    <span className="kuro-episode-strip-badge">EP {n}</span>
+                    <div className="kuro-episode-strip-play">▶</div>
+                  </div>
+                  <div className="kuro-episode-strip-label">Episode {n}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {franchise.length > 0 && (
+            <AnimeRail title="Related" items={franchise} eyebrow="FRANCHISE" />
           )}
-          <div className="watch-episode-meta">
-            {prevEpisode != null && (
-              <Link
-                to={`/watch/${anilistId}/${prevEpisode}`}
-                className="watch-episode-prev"
-              >
-                <span className="label">Previous Episode</span>
-                <span className="title">Episode {prevEpisode}</span>
-              </Link>
-            )}
-            {nextEpisode != null && (
-              <Link
-                to={`/watch/${anilistId}/${nextEpisode}`}
-                className="watch-episode-next"
-              >
-                <span className="label">Next Episode</span>
-                <span className="title">Episode {nextEpisode}</span>
-              </Link>
-            )}
+
+          {recommendations.length > 0 && (
+            <AnimeRail title="More Like This" items={recommendations} eyebrow="RECOMMENDED" />
+          )}
+        </div>
+
+        {/* ---- Sidebar: Now Playing ---- */}
+        <aside className="kuro-nowplaying">
+          <div className="kuro-nowplaying-label">Now Playing</div>
+          <div className="kuro-nowplaying-ep">
+            {epNum}
+            <span>of {fallbackTotal}</span>
           </div>
-        </section>
+          <div className="kuro-nowplaying-nav">
+            <Link
+              to={prevEpisode != null ? `/watch/${anilistId}/${prevEpisode}` : '#'}
+              className="kuro-button"
+              aria-disabled={prevEpisode == null}
+              onClick={(e) => prevEpisode == null && e.preventDefault()}
+            >
+              <ChevronLeft size={15} /> Prev EP
+            </Link>
+            <Link
+              to={nextEpisode != null ? `/watch/${anilistId}/${nextEpisode}` : '#'}
+              className="kuro-button kuro-button-primary"
+              aria-disabled={nextEpisode == null}
+              onClick={(e) => nextEpisode == null && e.preventDefault()}
+            >
+              Next EP <ChevronRight size={15} />
+            </Link>
+          </div>
+          <div className="kuro-nowplaying-jump">
+            <input
+              type="number"
+              placeholder={String(epNum)}
+              value={jumpValue}
+              onChange={(e) => setJumpValue(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleJumpGo()}
+            />
+            <button type="button" onClick={handleJumpGo}>
+              GO
+            </button>
+          </div>
+        </aside>
       </div>
-      <EpisodeRail
-        anilistId={anilistId ?? ''}
-        currentEpisode={epNum}
-        totalEpisodes={epCount}
-      />
+
       <ResumePrompt
         open={resumeOpen}
         currentTime={initialTimeForEpisode}

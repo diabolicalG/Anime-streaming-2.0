@@ -22,6 +22,7 @@ model User {
   history       WatchHistory[]
   preferences   UserPreferences?
   refreshTokens RefreshToken[]
+  reactions     EpisodeReaction[]
 
   @@index([email])
   @@index([username])
@@ -72,6 +73,21 @@ model WatchHistory {
   @@index([userId, watchedAt])
 }
 
+model EpisodeReaction {
+  id            String       @id @default(cuid())
+  userId        String
+  animeId       Int
+  episodeNumber Int
+  type          ReactionType
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, animeId, episodeNumber])
+  @@index([animeId, episodeNumber])
+}
+
 model UserPreferences {
   id            String @id @default(cuid())
   userId        String @unique
@@ -87,6 +103,11 @@ enum Role {
   USER
   ADMIN
   MODERATOR
+}
+
+enum ReactionType {
+  LIKE
+  DISLIKE
 }
 
 enum WatchStatus {

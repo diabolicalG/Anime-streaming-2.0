@@ -116,12 +116,13 @@ export function VideoPlayer({
   // ---- Preferred subtitle language (native sidecar tracks) ----
   useEffect(() => {
     if (!preferredSubtitleLang || nativeSubtitleTracks.length === 0) return;
+    if (source?.audio === 'dub') return;
     const match = nativeSubtitleTracks.find(
       (track) => track.lang.toLowerCase() === preferredSubtitleLang.toLowerCase()
     );
     if (match) selectSubtitle(match);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preferredSubtitleLang, subtitleKey, selectSubtitle]);
+  }, [preferredSubtitleLang, subtitleKey, selectSubtitle, source?.audio]);
 
   // ---- Initialize audio track ONCE per source ----
   useEffect(() => {
@@ -275,6 +276,7 @@ export function VideoPlayer({
   // ---- Preferred subtitle language for HLS subtitles ----
   useEffect(() => {
     if (!preferredSubtitleLang || manifestSubtitleTracks.length === 0) return;
+    if (source?.audio === 'dub') return;
     const index = manifestSubtitleTracks.findIndex(
       (track) =>
         String(track.lang ?? '').toLowerCase() ===
@@ -282,7 +284,7 @@ export function VideoPlayer({
     );
     if (index >= 0) setSubtitleTrack(index);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preferredSubtitleLang, subtitleKey, setSubtitleTrack]);
+  }, [preferredSubtitleLang, subtitleKey, setSubtitleTrack, source?.audio]);
 
   // ---- Reflect currentSubtitle selection into hls.js ----
   useEffect(() => {

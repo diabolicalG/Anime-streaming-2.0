@@ -17,6 +17,7 @@ export interface StreamSource {
   subtitles?: SubtitleTrack[];
   referrer?: string;
   sourceLabel?: string;
+  audio?: 'sub' | 'dub';
 }
 
 export interface EpisodeInfo {

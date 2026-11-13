@@ -92,6 +92,12 @@ const DETAIL_QUERY = gql`
           rating
         }
       }
+      relations {
+        edges {
+          relationType
+          node { ...MediaFields }
+        }
+      }
     }
   }
   ${MEDIA_FRAGMENT}
@@ -153,6 +159,12 @@ interface RawDetailResponse {
       nodes: Array<{
         mediaRecommendation: AniListMedia | null;
         rating?: number | null;
+      }>;
+    } | null;
+    relations?: {
+      edges: Array<{
+        relationType: string;
+        node: AniListMedia | null;
       }>;
     } | null;
   };

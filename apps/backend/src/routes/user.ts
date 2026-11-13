@@ -31,7 +31,83 @@ const historySchema = z.object({
   completed: z.boolean().default(false),
 });
 
+const reactionSchema = z.object({
+  animeId: z.coerce.number().int().positive(),
+  episode: z.coerce.number().int().positive(),
+  type: z.enum(['LIKE', 'DISLIKE']).nullable(),
+});
+
 router.use(authMiddleware);
+
+router.post('/reactions', async (req, res) => {
+  const input = reactionSchema.parse(req.body);
+  const userId = req.user!.userId;
+
+  if (input.type === null) {
+    await prisma.episodeReaction.deleteMany({
+      where: { userId, animeId: input.animeId, episodeNumber: input.episode },
+    });
+  } else {
+    await prisma.episodeReaction.upsert({
+      where: {
+        userId_animeId_episodeNumber: {
+          userId,
+          animeId: input.animeId,
+          episodeNumber: input.episode,
+        },
+      },
+      create: {
+        userId,
+        animeId: input.animeId,
+        episodeNumber: input.episode,
+        type: input.type,
+      },
+      update: { type: input.type },
+    });
+  }
+
+  const [likes, dislikes, mine] = await Promise.all([
+    prisma.episodeReaction.count({
+      where: { animeId: input.animeId, episodeNumber: input.episode, type: 'LIKE' },
+    }),
+    prisma.episodeReaction.count({
+      where: { animeId: input.animeId, episodeNumber: input.episode, type: 'DISLIKE' },
+    }),
+    prisma.episodeReaction.findUnique({
+      where: {
+        userId_animeId_episodeNumber: {
+          userId,
+          animeId: input.animeId,
+          episodeNumber: input.episode,
+        },
+      },
+    }),
+  ]);
+
+  res.json({ success: true, data: { likes, dislikes, mine: mine?.type ?? null } });
+});
+
+router.get('/reactions', async (req, res) => {
+  const animeId = Number(req.query.animeId);
+  const episode = Number(req.query.episode);
+  if (!Number.isInteger(animeId) || animeId <= 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Invalid animeId');
+  }
+  if (!Number.isInteger(episode) || episode <= 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Invalid episode');
+  }
+
+  const userId = req.user!.userId;
+  const [likes, dislikes, mine] = await Promise.all([
+    prisma.episodeReaction.count({ where: { animeId, episodeNumber: episode, type: 'LIKE' } }),
+    prisma.episodeReaction.count({ where: { animeId, episodeNumber: episode, type: 'DISLIKE' } }),
+    prisma.episodeReaction.findUnique({
+      where: { userId_animeId_episodeNumber: { userId, animeId, episodeNumber: episode } },
+    }),
+  ]);
+
+  res.json({ success: true, data: { likes, dislikes, mine: mine?.type ?? null } });
+});
 
 router.post('/history', async (req, res) => {
   const input = historySchema.parse(req.body);

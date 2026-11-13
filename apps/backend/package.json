@@ -6,23 +6,17 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "dev": "concurrently -n ax,be -c magenta,green \"npm run dev:anivexa\" \"npm run dev:server\"",
     "dev:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
+    "dev:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8000",
     "dev:server": "tsx watch src/index.ts",
+    "dev": "concurrently -n ax,ku,be -c magenta,cyan,green \"npm run dev:anivexa\" \"npm run dev:kuhi\" \"npm run dev:server\"",
 
-    "start": "concurrently -n ax,be -c magenta,green \"npm run start:anivexa\" \"npm run start:server\"",
     "start:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
+    "start:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8000",
     "start:server": "node dist/index.js",
+    "start": "concurrently -n ax,ku,be -c magenta,cyan,green \"npm run start:anivexa\" \"npm run start:kuhi\" \"npm run start:server\"",
 
-    "build": "tsc && tsc-alias",
-    "lint": "eslint src",
-    "test": "vitest run",
-    "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
-    "db:migrate:prod": "prisma migrate deploy",
-    "db:studio": "prisma studio",
-    "db:seed": "tsx prisma/seed.ts",
-    "prisma:format": "prisma format"
+    "build": "tsc && tsc-alias"
   },
   "dependencies": {
     "@prisma/client": "^5.16.0",
@@ -40,6 +34,7 @@
     "ioredis": "^5.4.1",
     "jsonwebtoken": "^9.0.2",
     "opossum": "^10.0.0",
+    "wreq-js": "^3.2.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {

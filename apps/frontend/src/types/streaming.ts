@@ -6,6 +6,7 @@ export interface StreamSource {
   subtitles?: SubtitleTrack[];
   referrer?: string;
   sourceLabel?: string;
+  audio?: 'sub' | 'dub';
 }
 
 export interface SubtitleTrack {
@@ -98,6 +99,12 @@ export interface AniListMedia {
     nodes: Array<{
       mediaRecommendation: AniListMedia;
       rating?: number;
+    }>;
+  };
+  relations?: {
+    edges: Array<{
+      relationType: string;
+      node: AniListMedia;
     }>;
   };
 }
