@@ -3,6 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
 
 type Season = 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL';
 
@@ -71,33 +72,36 @@ export default function SeasonalPage() {
       </section>
 
       <section className="kuro-section">
-        {query.isLoading && (
-          <div className="kuro-page-note">Loading {season} {year}…</div>
-        )}
-        {query.isError && (
-          <div className="kuro-page-note">
-            Unable to load this season.
-          </div>
-        )}
-        {!query.isLoading && items.length === 0 && (
-          <div className="kuro-page-note">
-            No titles for {season} {year}.
-          </div>
-        )}
-        <div className="kuro-card-grid">
-          {items.map((anime: AniListMedia) => (
-            <AnimeCard key={anime.id} anime={anime} />
-          ))}
-        </div>
-        {query.hasNextPage && (
-          <button
-            type="button"
-            className="kuro-button"
-            style={{ margin: '24px auto', display: 'flex' }}
-            onClick={() => query.fetchNextPage()}
-          >
-            {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
-          </button>
+        {query.isLoading ? (
+          <CardGridSkeleton count={12} />
+        ) : (
+          <>
+            {query.isError && (
+              <div className="kuro-page-note">
+                Unable to load this season.
+              </div>
+            )}
+            {!query.isLoading && items.length === 0 && (
+              <div className="kuro-page-note">
+                No titles for {season} {year}.
+              </div>
+            )}
+            <div className="kuro-card-grid">
+              {items.map((anime: AniListMedia) => (
+                <AnimeCard key={anime.id} anime={anime} />
+              ))}
+            </div>
+            {query.hasNextPage && (
+              <button
+                type="button"
+                className="kuro-button"
+                style={{ margin: '24px auto', display: 'flex' }}
+                onClick={() => query.fetchNextPage()}
+              >
+                {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </button>
+            )}
+          </>
         )}
       </section>
     </div>

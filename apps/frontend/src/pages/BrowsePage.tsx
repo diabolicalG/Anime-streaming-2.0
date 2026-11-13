@@ -4,6 +4,7 @@ import { SlidersHorizontal } from 'lucide-react';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia, MediaStatus, MediaFormat } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
 
 const GENRES = [
   'Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mystery',
@@ -142,42 +143,45 @@ export default function BrowsePage() {
       </section>
 
       <section className="kuro-section">
-        {query.isLoading && (
-          <div className="kuro-page-note">Loading discovery grid…</div>
+        {query.isLoading ? (
+          <CardGridSkeleton count={12} />
+        ) : (
+          <>
+            {query.isError && (
+              <div className="kuro-page-note">
+                Unable to load results. Retry without losing your filters.
+              </div>
+            )}
+            {!query.isLoading && items.length === 0 && (
+              <div className="kuro-page-note">
+                No matches. Clear a filter or try a broader genre.
+              </div>
+            )}
+            <div className="kuro-card-grid">
+              {items.map((anime: AniListMedia) => (
+                <AnimeCard key={anime.id} anime={anime} />
+              ))}
+            </div>
+            {query.hasNextPage && (
+              <button
+                type="button"
+                className="kuro-button"
+                style={{ margin: '24px auto', display: 'flex' }}
+                onClick={() => query.fetchNextPage()}
+              >
+                {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </button>
+            )}
+            {!query.hasNextPage && items.length > 0 ? (
+              <p
+                className="kuro-history-meta"
+                style={{ textAlign: 'center', marginTop: 24 }}
+              >
+                End of results
+              </p>
+            ) : null}
+          </>
         )}
-        {query.isError && (
-          <div className="kuro-page-note">
-            Unable to load results. Retry without losing your filters.
-          </div>
-        )}
-        {!query.isLoading && items.length === 0 && (
-          <div className="kuro-page-note">
-            No matches. Clear a filter or try a broader genre.
-          </div>
-        )}
-        <div className="kuro-card-grid">
-          {items.map((anime: AniListMedia) => (
-            <AnimeCard key={anime.id} anime={anime} />
-          ))}
-        </div>
-        {query.hasNextPage && (
-          <button
-            type="button"
-            className="kuro-button"
-            style={{ margin: '24px auto', display: 'flex' }}
-            onClick={() => query.fetchNextPage()}
-          >
-            {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
-          </button>
-        )}
-        {!query.hasNextPage && items.length > 0 ? (
-          <p
-            className="kuro-history-meta"
-            style={{ textAlign: 'center', marginTop: 24 }}
-          >
-            End of results
-          </p>
-        ) : null}
       </section>
     </div>
   );

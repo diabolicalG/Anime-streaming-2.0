@@ -3,6 +3,7 @@ import { Play, Plus, Info } from 'lucide-react';
 import { api } from '../services/api';
 import { anilistApi } from '../services/anilist';
 import { AnimeRail } from '../components/ui/AnimeCard';
+import { HeroSkeleton, RowSkeleton } from '../components/ui/Skeleton';
 
 function currentSeason(): 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL' {
   const month = new Date().getMonth() + 1;
@@ -42,62 +43,69 @@ export default function HomePage() {
 
   const featured = seasonal.data?.media?.[0];
   const rail = seasonal.data?.media?.slice(1, 13) ?? [];
+  const seasonalLoading = seasonal.isLoading;
 
   return (
     <div className="kuro-page">
       <div className="kuro-container">
         <section className="kuro-hero" aria-label="Featured premiere">
-          {featured && (
-            <div className="kuro-hero-media">
-              <img
-                src={
-                  featured.bannerImage ||
-                  featured.coverImage.extraLarge ||
-                  featured.coverImage.large
-                }
-                alt=""
-              />
-            </div>
-          )}
-          <div className="kuro-hero-overlay" />
-          <div className="kuro-hero-content">
-            <div className="kuro-eyebrow">FEATURED PREMIERE</div>
-            <h1>{featured?.title.userPreferred ?? 'Kuro'}</h1>
-            <p>
-              {featured?.description?.replace(/<[^>]*>/g, '').slice(0, 300) ??
-                'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
-            </p>
-            <div className="kuro-meta-row">
-              <strong>
-                {featured?.status?.replace(/_/g, ' ') ?? 'RELEASING'}
-              </strong>
-              <span>•</span>
-              <span>{featured?.episodes ?? '—'} episodes</span>
-              <span>•</span>
-              <span>Sub / Dub</span>
-              {featured?.averageScore ? (
-                <>
+          {seasonalLoading ? (
+            <HeroSkeleton />
+          ) : (
+            <>
+              {featured && (
+                <div className="kuro-hero-media">
+                  <img
+                    src={
+                      featured.bannerImage ||
+                      featured.coverImage.extraLarge ||
+                      featured.coverImage.large
+                    }
+                    alt=""
+                  />
+                </div>
+              )}
+              <div className="kuro-hero-overlay" />
+              <div className="kuro-hero-content">
+                <div className="kuro-eyebrow">FEATURED PREMIERE</div>
+                <h1>{featured?.title.userPreferred ?? 'Kuro'}</h1>
+                <p>
+                  {featured?.description?.replace(/<[^>]*>/g, '').slice(0, 300) ??
+                    'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
+                </p>
+                <div className="kuro-meta-row">
+                  <strong>
+                    {featured?.status?.replace(/_/g, ' ') ?? 'RELEASING'}
+                  </strong>
                   <span>•</span>
-                  <span>{(featured.averageScore / 10).toFixed(1)} score</span>
-                </>
-              ) : null}
-            </div>
-            <div className="kuro-hero-actions">
-              {featured ? (
-                <a
-                  className="kuro-button kuro-button-primary"
-                  href={'/watch/' + featured.id + '/1'}
-                >
-                  <Play size={16} fill="currentColor" /> Play
-                </a>
-              ) : null}
-              {featured ? (
-                <a className="kuro-button" href={'/anime/' + featured.id}>
-                  <Info size={16} /> More info
-                </a>
-              ) : null}
-            </div>
-          </div>
+                  <span>{featured?.episodes ?? '—'} episodes</span>
+                  <span>•</span>
+                  <span>Sub / Dub</span>
+                  {featured?.averageScore ? (
+                    <>
+                      <span>•</span>
+                      <span>{(featured.averageScore / 10).toFixed(1)} score</span>
+                    </>
+                  ) : null}
+                </div>
+                <div className="kuro-hero-actions">
+                  {featured ? (
+                    <a
+                      className="kuro-button kuro-button-primary"
+                      href={'/watch/' + featured.id + '/1'}
+                    >
+                      <Play size={16} fill="currentColor" /> Play
+                    </a>
+                  ) : null}
+                  {featured ? (
+                    <a className="kuro-button" href={'/anime/' + featured.id}>
+                      <Info size={16} /> More info
+                    </a>
+                  ) : null}
+                </div>
+              </div>
+            </>
+          )}
         </section>
 
         <section className="kuro-section">
@@ -161,12 +169,21 @@ export default function HomePage() {
           )}
         </section>
 
-        <AnimeRail
-          title="New releases"
-          eyebrow={'OBSIDIAN / 02'}
-          items={rail.slice(0, 6)}
-        />
-        <AnimeRail title="Trending" items={rail.slice(6, 12)} />
+        {seasonal.isLoading ? (
+          <>
+            <RowSkeleton title="New releases" eyebrow="OBSIDIAN / 02" />
+            <RowSkeleton title="Trending" />
+          </>
+        ) : (
+          <>
+            <AnimeRail
+              title="New releases"
+              eyebrow={'OBSIDIAN / 02'}
+              items={rail.slice(0, 6)}
+            />
+            <AnimeRail title="Trending" items={rail.slice(6, 12)} />
+          </>
+        )}
         <section className="kuro-section">
           <div className="kuro-section-head">
             <div>
