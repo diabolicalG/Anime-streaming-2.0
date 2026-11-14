@@ -8,6 +8,7 @@ import { usePlayerStore } from '../store/usePlayerStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { VideoPlayer } from '../components/player/VideoPlayer';
 import { AnimeCard } from '../components/ui/AnimeCard';
+import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import type { AniListMedia } from '../types/streaming';
 import type { StreamSource } from '../types/streaming';
 
@@ -96,6 +97,59 @@ export default function AnimeDetailPage() {
     setShowPlayer(false);
     setSources([]);
   };
+
+  useKeyboardShortcuts(
+    {
+      onPlayPause: () => {
+        const v = document.querySelector('video');
+        if (!v) return;
+        if (v.paused) void v.play().catch(() => {});
+        else v.pause();
+      },
+      onSeekBackward: () => {
+        const v = document.querySelector('video');
+        if (!v) return;
+        v.currentTime = Math.max(0, v.currentTime - 5);
+      },
+      onSeekForward: () => {
+        const v = document.querySelector('video');
+        if (!v) return;
+        v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 5);
+      },
+      onVolumeUp: () => {
+        const v = document.querySelector('video');
+        if (!v) return;
+        v.volume = Math.min(1, v.volume + 0.1);
+      },
+      onVolumeDown: () => {
+        const v = document.querySelector('video');
+        if (!v) return;
+        v.volume = Math.max(0, v.volume - 0.1);
+      },
+      onMute: () => {
+        const v = document.querySelector('video');
+        if (!v) return;
+        v.muted = !v.muted;
+      },
+      onFullscreen: () => {
+        const v = document.querySelector('video');
+        if (!v) return;
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        } else {
+          void v.requestFullscreen().catch(() => {});
+        }
+      },
+      onEscape: closePlayer,
+      onNextEpisode: () => {
+        if (selectedEpisode < totalEpisodes) handleEpisodeSelect(selectedEpisode + 1);
+      },
+      onPrevEpisode: () => {
+        if (selectedEpisode > 1) handleEpisodeSelect(selectedEpisode - 1);
+      },
+    },
+    showPlayer,
+  );
 
   const saveToList = async () => {
     if (!id || !Number.isFinite(id)) return;

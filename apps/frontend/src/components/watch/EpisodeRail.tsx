@@ -105,10 +105,6 @@ export function EpisodeRail({
       {!collapsed && (
         <ol className="episode-rail-list">
           {episodes.map((ep) => {
-            const progress = progressByEpisode.get(ep.number);
-            const isCompleted = progress?.completed === true;
-            const isInProgress = !!progress && !progress.completed;
-
             return (
               <li
                 key={ep.number}
@@ -128,29 +124,35 @@ export function EpisodeRail({
                   <span className="episode-rail-title">
                     {ep.title ?? `Episode ${ep.number}`}
                   </span>
+                  {ep.number === currentEpisode && (
+                    <span
+                      className="episode-rail-now-playing"
+                      aria-label="Now playing"
+                      style={{ marginLeft: 6, fontSize: 10, fontWeight: 700 }}
+                    >
+                      ▶
+                    </span>
+                  )}
                   {ep.filler && <span className="episode-rail-tag">Filler</span>}
-                  {isCompleted && (
-                    <span
-                      className="episode-rail-progress is-complete"
-                      aria-label="Completed"
-                    >
-                      <span
-                        className="episode-rail-progress-fill"
-                        style={{ width: '100%' }}
-                      />
-                    </span>
-                  )}
-                  {isInProgress && (
-                    <span
-                      className="episode-rail-progress is-in-progress"
-                      aria-label="In progress"
-                    >
-                      <span
-                        className="episode-rail-progress-fill"
-                        style={{ width: '100%', opacity: 0.45 }}
-                      />
-                    </span>
-                  )}
+                  {(() => {
+                    const progress = progressByEpisode.get(ep.number);
+                    if (!progress) return null;
+                    if (progress.completed) {
+                      return (
+                        <span className="episode-rail-progress" aria-label="Completed">
+                          <span className="episode-rail-progress-fill" style={{ width: '100%' }} />
+                        </span>
+                      );
+                    }
+                    return (
+                      <span className="episode-rail-progress" aria-label="In progress">
+                        <span
+                          className="episode-rail-progress-fill"
+                          style={{ width: '100%', opacity: 0.45 }}
+                        />
+                      </span>
+                    );
+                  })()}
                 </Link>
               </li>
             );

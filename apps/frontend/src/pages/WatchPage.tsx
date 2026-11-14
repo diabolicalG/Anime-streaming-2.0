@@ -27,6 +27,7 @@ import { SubtitleMenu } from '../components/watch/SubtitleMenu';
 import { ResumePrompt } from '../components/watch/ResumePrompt';
 import { AutoNextOverlay } from '../components/watch/AutoNextOverlay';
 import { AnimeRail } from '../components/ui/AnimeCard';
+import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import type { StreamSource, AniListMedia } from '../types/streaming';
 
 const VideoPlayer = lazy(() =>
@@ -77,6 +78,57 @@ export default function WatchPage() {
 
   const anime = useAnimeDetail(animeIdNum);
   const epCount = anime.data?.episodes ?? null;
+
+  useKeyboardShortcuts({
+    onPlayPause: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      if (v.paused) void v.play().catch(() => {});
+      else v.pause();
+    },
+    onSeekBackward: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      v.currentTime = Math.max(0, v.currentTime - 5);
+    },
+    onSeekForward: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 5);
+    },
+    onVolumeUp: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      v.volume = Math.min(1, v.volume + 0.1);
+    },
+    onVolumeDown: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      v.volume = Math.max(0, v.volume - 0.1);
+    },
+    onMute: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      v.muted = !v.muted;
+    },
+    onFullscreen: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      } else {
+        void v.requestFullscreen().catch(() => {});
+      }
+    },
+    onNextEpisode: () => {
+      if (nextEpisode != null) goToNext();
+    },
+    onPrevEpisode: () => {
+      if (prevEpisode != null) {
+        window.location.href = `/watch/${anilistId}/${prevEpisode}`;
+      }
+    },
+  });
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['episodeSources', 'anilist', animeIdNum, epNum],

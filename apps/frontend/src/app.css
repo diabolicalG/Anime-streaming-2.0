@@ -779,6 +779,16 @@
     .kuro-card, .kuro-card-art img { transition: none; }
     .skeleton::after { animation: none; }
   }
+
+  .episode-rail-now-playing {
+    color: var(--kuro-accent);
+    animation: kuro-now-playing 1.8s ease-in-out infinite;
+  }
+
+  @keyframes kuro-now-playing {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+  }
 }
 
 /* Video.js overrides — outside layers so they reliably beat utilities */
