@@ -19,13 +19,13 @@ export function AnimeCard({ anime, compact = false }: { anime: AniListMedia; com
     <article className={compact ? 'kuro-card kuro-card-compact' : 'kuro-card'}>
       <a href={'/anime/' + anime.id} className="block">
         <div className="kuro-card-art">
-          <img src={anime.coverImage?.large || anime.coverImage?.medium} alt={anime.title.userPreferred} loading="lazy" />
+          <img src={anime.coverImage?.large || anime.coverImage?.medium} alt={anime.title.english || anime.title.romaji || anime.title.userPreferred} loading="lazy" />
           <div className="kuro-card-scrim" />
           <span className="kuro-card-badge">{anime.format}</span>
           {anime.averageScore ? <span className="kuro-card-score">★ {(anime.averageScore / 10).toFixed(1)}</span> : null}
         </div>
         <div className="kuro-card-body">
-          <h3>{anime.title.userPreferred}</h3>
+          <h3>{anime.title.english || anime.title.romaji || anime.title.userPreferred}</h3>
           <p>{anime.episodes ?? '—'} episodes · {anime.status.replace(/_/g, ' ')}</p>
         </div>
       </a>

@@ -27,6 +27,7 @@ import { SubtitleMenu } from '../components/watch/SubtitleMenu';
 import { ResumePrompt } from '../components/watch/ResumePrompt';
 import { AutoNextOverlay } from '../components/watch/AutoNextOverlay';
 import { AnimeRail } from '../components/ui/AnimeCard';
+import { PlayerErrorBoundary } from '../components/player/PlayerErrorBoundary';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import type { StreamSource, AniListMedia } from '../types/streaming';
 
@@ -404,7 +405,7 @@ export default function WatchPage() {
   }
 
   const title =
-    anime.data?.title?.userPreferred ?? anime.data?.title?.romaji ?? 'Unknown';
+    anime.data?.title?.english ?? anime.data?.title?.romaji ?? anime.data?.title?.userPreferred ?? 'Unknown';
   const coverImg = anime.data?.coverImage?.large ?? anime.data?.coverImage?.medium;
 
   return (
@@ -413,23 +414,25 @@ export default function WatchPage() {
         {/* ---- Main column ---- */}
         <div>
           <div className="kuro-player-frame">
-            <VideoPlayer
-              source={currentSource}
-              onSourceExpired={() => void refetch()}
-              initialTime={initialTimeForEpisode}
-              preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
-              onEnded={handleEnded}
-              onPause={() => {
-                if (user && currentTime > 0) {
-                  history.save.mutate({
-                    position: currentTime,
-                    completed: duration > 0 && currentTime / duration >= 0.9,
-                  });
-                }
-              }}
-              onTimeUpdate={(time) => setCurrentTime(time)}
-              onLevelsChange={setLevels}
-            />
+            <PlayerErrorBoundary onReset={() => void refetch()}>
+              <VideoPlayer
+                source={currentSource}
+                onSourceExpired={() => void refetch()}
+                initialTime={initialTimeForEpisode}
+                preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
+                onEnded={handleEnded}
+                onPause={() => {
+                  if (user && currentTime > 0) {
+                    history.save.mutate({
+                      position: currentTime,
+                      completed: duration > 0 && currentTime / duration >= 0.9,
+                    });
+                  }
+                }}
+                onTimeUpdate={(time) => setCurrentTime(time)}
+                onLevelsChange={setLevels}
+              />
+            </PlayerErrorBoundary>
             <AutoNextOverlay
               visible={showAutoNext && nextEpisode != null}
               secondsRemaining={secondsRemaining}
