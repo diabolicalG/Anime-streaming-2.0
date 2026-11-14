@@ -6,6 +6,7 @@ import {
   STREAM_PROXY_BAD_URL,
   STREAM_PROXY_HOST_NOT_ALLOWED,
   STREAM_PROXY_TOO_LARGE,
+  STREAM_PROXY_UPSTREAM_EXPIRED,
   SEGMENT_TIMEOUT_MS,
   decodeToken,
   decodeProxyHeaders,
@@ -112,22 +113,36 @@ export const streamProxyHandler = async (
       timeoutMs: SEGMENT_TIMEOUT_MS,
     });
 
-    if (upstreamRes.status < 200 || upstreamRes.status >= 300) {
-      if (upstreamRes.body) {
-        try {
-          await upstreamRes.body.cancel();
-        } catch {
-          /* upstream already closed */
-        }
+  if (upstreamRes.status < 200 || upstreamRes.status >= 300) {
+    if (upstreamRes.body) {
+      try {
+        await upstreamRes.body.cancel();
+      } catch {
+        /* upstream already closed */
       }
+    }
+
+    // Settlar returns 403 when the signed URL is past its TTL.
+    // Treat that as "expired" so the client can refetch sources.
+    const isExpired = upstreamRes.status === 403 || upstreamRes.status === 410;
+    if (isExpired) {
       fail(
         res,
-        502,
-        'STREAM_PROXY_UPSTREAM_ERROR',
-        `Upstream returned ${upstreamRes.status}`
+        410,
+        'STREAM_PROXY_UPSTREAM_EXPIRED',
+        'The upstream token has expired. Refetch the sources to get a fresh URL.'
       );
       return;
     }
+
+    fail(
+      res,
+      502,
+      'STREAM_PROXY_UPSTREAM_ERROR',
+      `Upstream returned ${upstreamRes.status}`
+    );
+    return;
+  }
 
     const kind = await classifyResponse(upstreamRes);
 

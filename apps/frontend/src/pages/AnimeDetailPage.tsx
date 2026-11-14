@@ -64,7 +64,8 @@ export default function AnimeDetailPage() {
       return response.data.data ?? [];
     },
     enabled: id > 0 && showPlayer && selectedEpisode > 0,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 20 * 1000,
+    gcTime: 20 * 1000,
     retry: 1,
   });
 
@@ -220,6 +221,7 @@ export default function AnimeDetailPage() {
     return (
       <VideoPlayer
         source={currentSource}
+        onSourceExpired={() => void sourceQuery.refetch()}
         onEnded={() => {
           if (selectedEpisode < totalEpisodes) {
             handleEpisodeSelect(selectedEpisode + 1);

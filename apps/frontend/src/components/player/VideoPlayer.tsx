@@ -14,6 +14,7 @@ interface VideoPlayerProps {
   initialTime?: number;
   preferredSubtitleLang?: string;
   onLevelsChange?: (levels: { height: number; bitrate: number }[]) => void;
+  onSourceExpired?: () => void;
 }
 
 const QUALITY_HEIGHTS: Record<string, number> = {
@@ -34,6 +35,7 @@ export function VideoPlayer({
   onPause,
   onTimeUpdate,
   onLevelsChange,
+  onSourceExpired,
   initialTime = 0,
   preferredSubtitleLang,
 }: VideoPlayerProps) {
@@ -95,6 +97,7 @@ export function VideoPlayer({
   const mobile = useMobilePlayer({ videoElement, onSeek: seekBy });
 
   const readyFiredRef = useRef(false);
+  const expiredFiredRef = useRef(false);
   const lastReportedTimeRef = useRef(0);
   const cueBaseTimesRef = useRef(
     new WeakMap<TextTrackCue, { start: number; end: number }>()
@@ -163,8 +166,19 @@ export function VideoPlayer({
 
   // ---- HLS error → caller ----
   useEffect(() => {
-    if (hlsError) callbacksRef.current.onError?.(hlsError);
-  }, [hlsError]);
+    if (!hlsError) return;
+    const message = hlsError.message ?? '';
+    const looksExpired =
+      message.includes('410') ||
+      message.includes('expired') ||
+      message.includes('manifestLoadError');
+    if (looksExpired && !expiredFiredRef.current && onSourceExpired) {
+      expiredFiredRef.current = true;
+      onSourceExpired();
+      return;
+    }
+    callbacksRef.current.onError?.(hlsError);
+  }, [hlsError, onSourceExpired]);
 
   // ---- Emit available levels ----
   useEffect(() => {
@@ -437,6 +451,10 @@ export function VideoPlayer({
     readyFiredRef.current = false;
     lastReportedTimeRef.current = 0;
     cueBaseTimesRef.current = new WeakMap();
+  }, [sourceUrl]);
+
+  useEffect(() => {
+    expiredFiredRef.current = false;
   }, [sourceUrl]);
 
   return (

@@ -88,6 +88,8 @@ export default function WatchPage() {
       return data.data ?? [];
     },
     enabled: !!anilistId && !!epNum && animeIdNum > 0,
+    staleTime: 20 * 1000,
+    gcTime: 20 * 1000,
     retry: 1,
   });
 
@@ -361,6 +363,7 @@ export default function WatchPage() {
           <div className="kuro-player-frame">
             <VideoPlayer
               source={currentSource}
+              onSourceExpired={() => void refetch()}
               initialTime={initialTimeForEpisode}
               preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
               onEnded={handleEnded}
