@@ -1,93 +1,66 @@
-import * as React from 'react'
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { AlertCircle } from 'lucide-react';
 
 interface Props {
-  children: React.ReactNode
-  onReset?: () => void
-  fallbackTitle?: string
+  children: ReactNode;
+  onReset?: () => void;
 }
 
 interface State {
-  hasError: boolean
-  error: Error | null
+  hasError: boolean;
+  error: Error | null;
 }
 
-export class PlayerErrorBoundary extends React.Component<Props, State> {
-  state: State = {
-    hasError: false,
-    error: null,
-  }
+export class PlayerErrorBoundary extends Component<Props, State> {
+  state: State = { hasError: false, error: null };
 
   static getDerivedStateFromError(error: Error): State {
-    return {
-      hasError: true,
-      error,
-    }
+    return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('PlayerErrorBoundary caught error:', error)
-    console.error('Component stack:', info.componentStack)
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('[PlayerErrorBoundary]', error, info);
   }
 
-  handleRetry = (): void => {
-    this.setState({ hasError: false, error: null })
-    this.props.onReset?.()
-  }
+  reset = (): void => {
+    this.setState({ hasError: false, error: null });
+    this.props.onReset?.();
+  };
 
-  render(): React.ReactNode {
+  render(): ReactNode {
     if (this.state.hasError) {
-      const message = this.state.error?.message ?? 'Unknown error'
-      const truncatedMessage = message.length > 200 ? message.slice(0, 200) + '...' : message
-      const title = this.props.fallbackTitle ?? 'Something went wrong'
-
       return (
         <div
           style={{
+            width: '100%',
+            height: '100%',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            minHeight: '300px',
-            padding: '24px',
-            backgroundColor: '#1a1a2e',
-            color: '#ffffff',
-            borderRadius: '8px',
+            gap: 12,
+            color: 'var(--kuro-muted)',
+            padding: 24,
             textAlign: 'center',
-            fontFamily: 'system-ui, -apple-system, sans-serif',
           }}
         >
-          <h2 style={{ margin: '0 0 12px', fontSize: '1.25rem', fontWeight: 600 }}>
-            {title}
-          </h2>
-          <p style={{ margin: '0 0 24px', fontSize: '0.875rem', color: '#a0a0a0', maxWidth: '400px' }}>
-            {truncatedMessage}
-          </p>
+          <AlertCircle size={36} />
+          <div style={{ fontSize: 14, fontWeight: 600 }}>
+            The player hit an unexpected error.
+          </div>
+          <div style={{ fontSize: 12, maxWidth: 400 }}>
+            {this.state.error?.message ?? 'Unknown playback error.'}
+          </div>
           <button
-            onClick={this.handleRetry}
-            style={{
-              padding: '10px 24px',
-              fontSize: '0.875rem',
-              fontWeight: 500,
-              color: '#ffffff',
-              backgroundColor: '#3b82f6',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              transition: 'background-color 0.2s',
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.backgroundColor = '#2563eb'
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.backgroundColor = '#3b82f6'
-            }}
+            type="button"
+            className="kuro-button kuro-button-primary"
+            onClick={this.reset}
           >
-            Try Again
+            Try again
           </button>
         </div>
-      )
+      );
     }
-
-    return this.props.children
+    return this.props.children;
   }
 }

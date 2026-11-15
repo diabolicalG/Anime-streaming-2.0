@@ -55,11 +55,33 @@ export class CacheService {
       console.warn(`Cache DEL pattern failed for ${pattern}:`, error);
     }
   }
+
+  async clear(): Promise<void> {
+    try {
+      const keys = await redis.keys(`${this.prefix}:*`);
+      if (keys.length > 0) {
+        await redis.del(...keys);
+      }
+    } catch (error) {
+      console.warn('Cache clear failed:', error);
+    }
+  }
 }
 
 export const searchCache = new CacheService('search');
 export const animeCache = new CacheService('anime');
 export const episodeCache = new CacheService('episode');
+
+episodeCache.clear = async (): Promise<void> => {
+  try {
+    const keys = await redis.keys('ep:*');
+    if (keys.length > 0) {
+      await redis.del(...keys);
+    }
+  } catch (error) {
+    console.warn('Episode cache clear failed:', error);
+  }
+};
 
 // AniList cache services
 export const anilistSearchCache = new CacheService('anilist:search');

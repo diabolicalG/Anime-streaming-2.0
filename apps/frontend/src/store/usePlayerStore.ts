@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import type { StreamSource, SubtitleTrack } from '../types/streaming';
 
 interface AudioTrackInfo {
@@ -72,53 +73,90 @@ const initialState = {
   audioTracks: [] as AudioTrackInfo[],
 };
 
-export const usePlayerStore = create<PlayerState>()((set) => ({
-  ...initialState,
+export const usePlayerStore = create<PlayerState>()(
+  persist(
+    (set) => ({
+      ...initialState,
 
-  setSources: (sources) => {
-    const first = sources[0] ?? null;
-    const subtitles = first?.subtitles ?? [];
-    set({
-      sources,
-      currentSource: first,
-      subtitles,
-      currentSubtitle: pickDefaultSubtitle(subtitles),
-      currentTime: 0,
-      duration: 0,
-    });
-  },
+      setSources: (sources) => {
+        const first = sources[0] ?? null;
+        const subtitles = first?.subtitles ?? [];
+        set({
+          sources,
+          currentSource: first,
+          subtitles,
+          currentSubtitle: pickDefaultSubtitle(subtitles),
+          currentTime: 0,
+          duration: 0,
+        });
+      },
 
-  selectSource: (source) => {
-    const subtitles = source.subtitles ?? [];
-    set({
-      currentSource: source,
-      quality: source.quality,
-      subtitles,
-      currentSubtitle: pickDefaultSubtitle(subtitles),
-    });
-  },
+      selectSource: (source) => {
+        const subtitles = source.subtitles ?? [];
+        set({
+          currentSource: source,
+          quality: source.quality,
+          subtitles,
+          currentSubtitle: pickDefaultSubtitle(subtitles),
+        });
+      },
 
-  selectSubtitle: (subtitle) => set({ currentSubtitle: subtitle }),
-  setQuality: (quality) => set({ quality }),
-  setPlaying: (isPlaying) => set({ isPlaying }),
-  setVolume: (volume) => set({ volume }),
-  setPlaybackRate: (playbackRate) => set({ playbackRate }),
-  setCurrentTime: (currentTime) => set({ currentTime }),
-  setDuration: (duration) => set({ duration }),
-  toggleFullscreen: () => set((state) => ({ fullscreen: !state.fullscreen })),
-  togglePip: () => set((state) => ({ pip: !state.pip })),
-  setResumePosition: (resumePosition) => set({ resumePosition }),
-  setSubtitleOffset: (subtitleOffset) => set({ subtitleOffset }),
-  setSubtitleStyle: (subtitleStyle) => set({ subtitleStyle }),
-  setAudioTrack: (audioTrack) => set({ audioTrack }),
+      selectSubtitle: (subtitle) => set({ currentSubtitle: subtitle }),
+      setQuality: (quality) => set({ quality }),
+      setPlaying: (isPlaying) => set({ isPlaying }),
+      setVolume: (volume) => set({ volume }),
+      setPlaybackRate: (playbackRate) => set({ playbackRate }),
+      setCurrentTime: (currentTime) => set({ currentTime }),
+      setDuration: (duration) => set({ duration }),
+      toggleFullscreen: () => set((state) => ({ fullscreen: !state.fullscreen })),
+      togglePip: () => set((state) => ({ pip: !state.pip })),
+      setResumePosition: (resumePosition) => set({ resumePosition }),
+      setSubtitleOffset: (subtitleOffset) => set({ subtitleOffset }),
+      setSubtitleStyle: (subtitleStyle) => set({ subtitleStyle }),
+      setAudioTrack: (audioTrack) => set({ audioTrack }),
 
-  setManifestSubtitles: (tracks) =>
-    set({
-      subtitles: tracks,
-      currentSubtitle: pickDefaultSubtitle(tracks),
+      setManifestSubtitles: (tracks) =>
+        set({
+          subtitles: tracks,
+          currentSubtitle: pickDefaultSubtitle(tracks),
+        }),
+
+      setAudioTracks: (audioTracks) => set({ audioTracks }),
+
+      reset: () => {
+        set({ ...initialState });
+        try {
+          localStorage.removeItem('kuro-player-storage');
+        } catch {
+          /* ignore */
+        }
+      },
     }),
-
-  setAudioTracks: (audioTracks) => set({ audioTracks }),
-
-  reset: () => set({ ...initialState }),
-}));
+    {
+      name: 'kuro-player-storage',
+      version: 1,
+      partialize: (state) => ({
+        volume: state.volume,
+        playbackRate: state.playbackRate,
+        subtitleStyle: state.subtitleStyle,
+        quality: state.quality,
+      }),
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<PlayerState>;
+        return {
+          ...current,
+          volume: typeof p.volume === 'number' ? p.volume : current.volume,
+          playbackRate:
+            typeof p.playbackRate === 'number' ? p.playbackRate : current.playbackRate,
+          subtitleStyle:
+            (p.subtitleStyle as
+              | 'default'
+              | 'large'
+              | 'high-contrast'
+              | undefined) ?? current.subtitleStyle,
+          quality: p.quality ?? current.quality,
+        };
+      },
+    }
+  )
+);

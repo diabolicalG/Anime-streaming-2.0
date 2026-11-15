@@ -28,6 +28,7 @@ export interface UserPreferences {
   autoPlayNext: boolean;
   skipIntro: boolean;
   subtitleLang: string;
+  audioPreference?: 'auto' | 'sub' | 'dub';
   videoQuality: string;
 }
 

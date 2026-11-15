@@ -4,6 +4,7 @@ import { env, isProduction } from './config/env';
 import { connectRedis, disconnectRedis } from './config/redis';
 import { prisma } from './config/prisma';
 import { providerRegistry } from './services/streaming';
+import { episodeCache } from './services/cache';
 
 async function startServer() {
   try {
@@ -23,6 +24,18 @@ async function startServer() {
       console.log(`   API: http://localhost:${env.PORT}/api`);
       console.log(`   Health: http://localhost:${env.PORT}/api/health`);
     });
+
+    // Clear stale episode-source cache on boot. Anivexa's Settlar URLs are
+    // tied to the Anivexa process lifetime. After a restart, old URLs are
+    // dead. Flushing the cache forces fresh fetches on the next request.
+    void (async () => {
+      try {
+        await episodeCache.clear?.();
+        console.log('[startup] cleared episode source cache');
+      } catch (e) {
+        console.warn('[startup] failed to clear episode cache:', e);
+      }
+    })();
 
     const shutdown = async (signal: string) => {
       console.log(`\n${signal} received. Shutting down gracefully...`);
