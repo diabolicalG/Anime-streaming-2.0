@@ -68,7 +68,7 @@ export default function HomePage() {
               <div className="kuro-hero-overlay" />
               <div className="kuro-hero-content">
                 <div className="kuro-eyebrow">FEATURED PREMIERE</div>
-                <h1>{featured?.title.userPreferred ?? 'Kuro'}</h1>
+                <h1>{featured?.title.userPreferred ?? ''}</h1>
                 <p>
                   {featured?.description?.replace(/<[^>]*>/g, '').slice(0, 300) ??
                     'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}

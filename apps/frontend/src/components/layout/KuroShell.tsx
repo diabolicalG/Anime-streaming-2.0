@@ -22,7 +22,7 @@ export function KuroShell({ children }: { children: ReactNode }) {
   return (
     <div className="kuro-app">
       <header className="kuro-topbar">
-        <Link to="/" className="kuro-brand" aria-label="Kuro home">KURO</Link>
+        <Link to="/" className="kuro-brand" aria-label="Home" />
         <nav className="kuro-nav kuro-nav-desktop" aria-label="Primary">
           {navItems.map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => isActive ? 'kuro-nav-link is-active' : 'kuro-nav-link'}>
