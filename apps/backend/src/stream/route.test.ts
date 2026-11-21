@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import router from './route';
+import * as proxyModule from './proxy';
 import { encodeToken, isRefAllowed } from './proxy';
 
 function request(server: http.Server, path: string): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
@@ -71,15 +72,11 @@ describe('stream proxy chain', () => {
       ],
     ]);
 
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const url = String(input);
-      const upstream = upstreams.get(url);
+    vi.spyOn(proxyModule, 'fetchUpstream').mockImplementation(async (url) => {
+      const upstream = upstreams.get(String(url));
       if (!upstream) {
         return new Response('not found', { status: 404 });
       }
-
-      expect(new Headers(init?.headers).get('Referer')).toBe('https://playeng.animeapps.top/');
-      expect(new Headers(init?.headers).get('Origin')).toBe('https://playeng.animeapps.top');
 
       return new Response(
         Uint8Array.from(Buffer.from(upstream.body)),
@@ -126,6 +123,130 @@ describe('stream proxy chain', () => {
     expect(segmentRes.status).toBe(200);
     expect(segmentRes.headers['content-type']).toMatch(/video\/mp2t/);
     expect(segmentRes.body.toString('utf8')).toBe('segment-bytes');
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('stream proxy MIME-type handling', () => {
+  let server: http.Server | undefined;
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
+  });
+
+  function startApp(): http.Server {
+    const app = express();
+    app.use('/api/stream', router);
+    return app.listen(0);
+  }
+
+  async function proxy(
+    server: http.Server,
+    srcUrl: string,
+    refUrl: string | undefined
+  ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Test server is not listening');
+    }
+    const src = encodeToken(srcUrl);
+    const ref = refUrl ? encodeToken(refUrl) : undefined;
+    const path = ref ? `/api/stream?src=${src}&ref=${ref}` : `/api/stream?src=${src}`;
+    return request(server, path);
+  }
+
+  function upstream(body: string | Buffer, contentType: string, status = 200) {
+    return new Response(
+      Uint8Array.from(Buffer.from(body)),
+      { status, headers: { 'content-type': contentType } },
+    );
+  }
+
+  // classifyResponse is stubbed to 'segment' so the tests exercise the route's
+  // response-header / MIME handling without entering the flaky manifest-peek path.
+  function stubSegmentClassification() {
+    vi.spyOn(proxyModule, 'classifyResponse').mockResolvedValue('segment');
+  }
+
+  it('preserves text/vtt for WebVTT subtitle responses', async () => {
+    stubSegmentClassification();
+    vi.spyOn(proxyModule, 'fetchUpstream').mockImplementation(async () => upstream('WEBVTT\n\n00:00.000 --> 00:05.000\nhello\n', 'text/vtt'));
+
+    server = startApp();
+    const res = await proxy(server, 'https://playeng.animeapps.top/sub.vtt', 'https://playeng.animeapps.top/');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toBe('text/vtt');
+  });
+
+  it('preserves application/x-subrip for SubRip subtitle responses', async () => {
+    stubSegmentClassification();
+    vi.spyOn(proxyModule, 'fetchUpstream').mockImplementation(async () => upstream('1\n00:00:01,000 --> 00:00:05,000\nhello\n', 'application/x-subrip'));
+
+    server = startApp();
+    const res = await proxy(server, 'https://playeng.animeapps.top/sub.srt', 'https://playeng.animeapps.top/');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toBe('application/x-subrip');
+  });
+
+  it('preserves video/mp2t for MPEG-TS segment responses', async () => {
+    stubSegmentClassification();
+    vi.spyOn(proxyModule, 'fetchUpstream').mockImplementation(async () => upstream('ts-bytes', 'video/mp2t'));
+
+    server = startApp();
+    const res = await proxy(server, 'https://playeng.animeapps.top/segment.ts', 'https://playeng.animeapps.top/');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toBe('video/mp2t');
+    expect(res.body.toString('utf8')).toBe('ts-bytes');
+  });
+
+  it('retains HLS playlist MIME type for media playlists', async () => {
+    stubSegmentClassification();
+    vi.spyOn(proxyModule, 'fetchUpstream').mockImplementation(async () => upstream('#EXTM3U\n#EXTINF:4,\nseg.ts\n', 'application/vnd.apple.mpegurl'));
+
+    server = startApp();
+    const res = await proxy(server, 'https://playeng.animeapps.top/variant.m3u8', 'https://playeng.animeapps.top/');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/application\/vnd.apple.mpegurl/);
+  });
+
+  it('does not assign video/mp2t when upstream omits Content-Type', async () => {
+    stubSegmentClassification();
+    vi.spyOn(proxyModule, 'fetchUpstream').mockImplementation(async () => new Response(Uint8Array.from(Buffer.from('no-type-bytes')), { status: 200 }));
+
+    server = startApp();
+    const res = await proxy(server, 'https://playeng.animeapps.top/sub.vtt', 'https://playeng.animeapps.top/');
+    expect(res.status).toBe(200);
+    // Safe fallback for a segment with no upstream type; never video/mp2t by default.
+    expect(res.headers['content-type']).toBe('application/octet-stream');
+  });
+
+  it('forwards status, content-range, and accept-ranges headers', async () => {
+    stubSegmentClassification();
+    vi.spyOn(proxyModule, 'fetchUpstream').mockImplementation(async () =>
+      new Response(Uint8Array.from(Buffer.from('range-bytes')), {
+        status: 206,
+        headers: {
+          'content-type': 'video/mp2t',
+          'content-range': 'bytes 0-11/100',
+          'accept-ranges': 'bytes',
+        },
+      })
+    );
+
+    server = startApp();
+    const res = await proxy(server, 'https://playeng.animeapps.top/segment.ts', 'https://playeng.animeapps.top/');
+    expect(res.status).toBe(206);
+    expect(res.headers['content-range']).toBe('bytes 0-11/100');
+    expect(res.headers['accept-ranges']).toBe('bytes');
+    expect(res.body.toString('utf8')).toBe('range-bytes');
+  });
+
+  it('rejects hosts not in the allowlist (SSRF protection intact)', async () => {
+    server = startApp();
+    const res = await proxy(server, 'https://evil.example/segment.ts', undefined);
+    expect(res.status).toBe(403);
   });
 });

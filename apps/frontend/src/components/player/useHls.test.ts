@@ -1,0 +1,283 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const g = globalThis as any;
+g.window = g;
+g.IS_REACT_ACT_ENVIRONMENT = true;
+g.HTMLIFrameElement = class {};
+g.navigator = { userAgent: 'jsdom-free-test' };
+
+import { act } from 'react';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+
+const makeContainer = () => {
+  const c: any = {
+    nodeType: 1,
+    nodeName: 'DIV',
+    tagName: 'DIV',
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    ownerDocument: null as unknown as Document,
+    activeElement: null,
+    HTMLIFrameElement: class {},
+    appendChild: () => {},
+    removeChild: () => {},
+    insertBefore: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    setAttribute: () => {},
+    getAttribute: () => null,
+  };
+  c.ownerDocument = c;
+  g.document = c as unknown as Document;
+  return c;
+};
+
+const mockIsSupported = vi.fn();
+const mockLoadSource = vi.fn();
+const mockAttachMedia = vi.fn();
+const mockDestroy = vi.fn();
+const mockOn = vi.fn();
+const mockRecoverMediaError = vi.fn();
+const mockStartLoad = vi.fn();
+
+const mockHlsClass = vi.fn(function Hls(this: any) {
+  this.config = {};
+  this.loadSource = mockLoadSource;
+  this.attachMedia = mockAttachMedia;
+  this.destroy = mockDestroy;
+  this.on = mockOn;
+  this.recoverMediaError = mockRecoverMediaError;
+  this.startLoad = mockStartLoad;
+  this.subtitleTracks = [];
+  this.audioTracks = [];
+  this.levels = [];
+  this.currentLevel = -1;
+  this.subtitleDisplay = false;
+  this.subtitleTrack = -1;
+  this.audioTrack = -1;
+}) as any;
+mockHlsClass.isSupported = mockIsSupported;
+mockHlsClass.Events = {
+  MANIFEST_PARSED: 'manifestParsed',
+  SUBTITLE_TRACKS_UPDATED: 'subtitleTracksUpdated',
+  AUDIO_TRACKS_UPDATED: 'audioTracksUpdated',
+  LEVEL_SWITCHED: 'levelSwitched',
+  ERROR: 'error',
+};
+
+vi.mock('hls.js', () => ({
+  default: mockHlsClass,
+}));
+
+function createVideoElement() {
+  return {
+    src: '',
+    canPlayType: vi.fn(() => ''),
+    load: vi.fn(),
+    removeAttribute: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    paused: false,
+    play: vi.fn(() => Promise.resolve()),
+  } as unknown as HTMLVideoElement;
+}
+
+async function importUseHls() {
+  const mod = await import('./useHls');
+  return mod.useHls as (
+    videoElement: HTMLVideoElement | null,
+    src: string | null,
+    config?: { referrer?: string; headers?: Record<string, string> },
+  ) => any;
+}
+
+async function render({
+  videoElement,
+  src,
+  isSupported,
+  nativeHls,
+}: {
+  videoElement: HTMLVideoElement | null;
+  src: string | null;
+  isSupported: boolean;
+  nativeHls: boolean;
+}) {
+  mockIsSupported.mockReturnValue(isSupported);
+  (videoElement!.canPlayType as any).mockReturnValue(nativeHls ? 'probably' : '');
+
+  const useHls = await importUseHls();
+  let result: any = null;
+
+  function Harness() {
+    result = useHls(videoElement, src);
+    return null;
+  }
+
+  const container = makeContainer();
+  let root: any = null;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(React.createElement(Harness));
+  });
+
+  const rerender = (nextSrc: string | null) => {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    function NextHarness() {
+      result = useHls(videoElement, nextSrc);
+      return null;
+    }
+    return act(async () => {
+      root.render(React.createElement(NextHarness));
+    });
+  };
+
+  const unmount = () => act(async () => root.unmount());
+
+  return { result, video: videoElement!, rerender, unmount, hlsClass: mockHlsClass };
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  mockIsSupported.mockReset();
+  mockLoadSource.mockClear();
+  mockAttachMedia.mockClear();
+  mockDestroy.mockClear();
+  mockOn.mockClear();
+  mockRecoverMediaError.mockClear();
+  mockStartLoad.mockClear();
+  mockHlsClass.mockClear();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('useHls', () => {
+  describe('playback initialization order', () => {
+    it('uses hls.js when hls.js is supported (native also supported)', async () => {
+      const video = createVideoElement();
+      const { result, hlsClass } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: true,
+      });
+
+      expect(result.isSupported).toBe(true);
+      expect(hlsClass).toHaveBeenCalledTimes(1);
+      expect(mockLoadSource).toHaveBeenCalledTimes(1);
+      expect(mockLoadSource).toHaveBeenCalledWith('https://example.com/manifest.m3u8');
+      expect(mockAttachMedia).toHaveBeenCalledWith(video);
+      // hls.js path does not assign the manifest URL to the video element.
+      expect(video.src).toBe('');
+      expect(result.hls).toBeTruthy();
+    });
+
+    it('uses hls.js when hls.js is supported but native HLS is not', async () => {
+      const video = createVideoElement();
+      const { result, hlsClass } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      expect(result.isSupported).toBe(true);
+      expect(hlsClass).toHaveBeenCalledTimes(1);
+      expect(mockLoadSource).toHaveBeenCalledWith('https://example.com/manifest.m3u8');
+      expect(video.src).toBe('');
+      expect(result.hls).toBeTruthy();
+    });
+
+    it('falls back to native HLS when hls.js is unsupported but native HLS is supported', async () => {
+      const video = createVideoElement();
+      const { result, hlsClass } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: false,
+        nativeHls: true,
+      });
+
+      expect(result.isSupported).toBe(false);
+      expect(hlsClass).not.toHaveBeenCalled();
+      expect(mockLoadSource).not.toHaveBeenCalled();
+      expect(mockAttachMedia).not.toHaveBeenCalled();
+      // The manifest URL is assigned directly to the video element so the
+      // existing player lifecycle drives native playback.
+      expect(video.src).toBe('https://example.com/manifest.m3u8');
+      expect(result.hls).toBeNull();
+      expect(result.error).toBeNull();
+    });
+
+    it('reports an unsupported-playback error when neither is supported', async () => {
+      const video = createVideoElement();
+      const { result, hlsClass } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: false,
+        nativeHls: false,
+      });
+
+      expect(result.isSupported).toBe(false);
+      expect(hlsClass).not.toHaveBeenCalled();
+      expect(mockLoadSource).not.toHaveBeenCalled();
+      expect(video.src).toBe('');
+      expect(result.hls).toBeNull();
+      expect(result.error).not.toBeNull();
+      expect((result.error as Error).message).toContain('Unsupported playback');
+    });
+  });
+
+  describe('cleanup', () => {
+    it('destroys the previous Hls instance when the source changes (no duplicate instances)', async () => {
+      const video = createVideoElement();
+      const { rerender, hlsClass } = await render({
+        videoElement: video,
+        src: 'https://example.com/a.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      expect(hlsClass).toHaveBeenCalledTimes(1);
+      expect(mockLoadSource).toHaveBeenCalledWith('https://example.com/a.m3u8');
+
+      await rerender('https://example.com/b.m3u8');
+
+      // The previous instance is destroyed before the new one is created.
+      expect(mockDestroy).toHaveBeenCalledTimes(1);
+      expect(hlsClass).toHaveBeenCalledTimes(2);
+      expect(mockLoadSource).toHaveBeenCalledWith('https://example.com/b.m3u8');
+      expect(mockLoadSource).toHaveBeenCalledTimes(2);
+    });
+
+    it('destroys Hls on unmount', async () => {
+      const video = createVideoElement();
+      const { unmount, hlsClass } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      expect(hlsClass).toHaveBeenCalledTimes(1);
+      await unmount();
+      expect(mockDestroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('cleans up the native video src on unmount', async () => {
+      const video = createVideoElement();
+      const { unmount, video: renderVideo } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: false,
+        nativeHls: true,
+      });
+
+      expect(renderVideo).toBe(video);
+      expect(video.src).toBe('https://example.com/manifest.m3u8');
+      await unmount();
+      expect(video.removeAttribute).toHaveBeenCalledWith('src');
+      expect(video.load).toHaveBeenCalledTimes(1);
+    });
+  });
+});

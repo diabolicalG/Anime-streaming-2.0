@@ -168,18 +168,14 @@ export const streamProxyHandler = async (
 
     for (const name of FORWARDED_RESPONSE_HEADERS) {
       const value = upstreamRes.headers.get(name);
-      if (value !== null && name.toLowerCase() !== 'content-type') {
+      if (value !== null) {
         res.setHeader(name, value);
       }
     }
 
-    const upstreamType = (
-      upstreamRes.headers.get('content-type') ?? ''
-    ).toLowerCase();
-    if (upstreamType.startsWith('video/') || upstreamType.startsWith('audio/')) {
-      res.setHeader('Content-Type', upstreamType);
-    } else {
-      res.setHeader('Content-Type', 'video/mp2t');
+    const upstreamType = (upstreamRes.headers.get('content-type') ?? '').toLowerCase();
+    if (!upstreamType) {
+      res.setHeader('Content-Type', 'application/octet-stream');
     }
 
     res.status(upstreamRes.status);

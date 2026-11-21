@@ -75,7 +75,7 @@ export function useHls(
       setHlsInstance(null);
     }
 
-    if (!videoElement || !src || !isSupported) {
+    if (!videoElement || !src) {
       setLevels([]);
       setCurrentLevel(-1);
       setError(null);
@@ -85,10 +85,90 @@ export function useHls(
       return;
     }
 
-    // Safari / iOS: native HLS support, no hls.js needed.
-    // hls.js also can't reliably render subtitle cues when using native playback,
-    // so falling back to the <video src> path is the correct behavior.
-    if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
+    const nativeHls = videoElement.canPlayType('application/vnd.apple.mpegurl');
+
+    if (isSupported) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false, // lowLatencyMode causes timing glitches on VOD, not LL streams
+      });
+      hlsRef.current = hls;
+      setHlsInstance(hls);
+
+      if (config?.headers || config?.referrer) {
+        hls.config.xhrSetup = (xhr: XMLHttpRequest) => {
+          if (config.headers) {
+            for (const [k, v] of Object.entries(config.headers)) {
+              try {
+                xhr.setRequestHeader(k, v);
+              } catch {
+                /* header rejected by browser — skip */
+              }
+            }
+          }
+          if (config.referrer) {
+            try {
+              xhr.setRequestHeader('Referer', config.referrer);
+            } catch {
+              /* Referer is forbidden header in browsers */
+            }
+          }
+        };
+      }
+
+      const syncTracks = () => {
+        setSubtitleTracks(mapSubtitleTracks(hls));
+        setAudioTracks(mapAudioTracks(hls));
+      };
+
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        setLevels(hls.levels || []);
+        setCurrentLevel(-1);
+        syncTracks();
+      });
+
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, syncTracks);
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncTracks);
+
+      hls.on(Hls.Events.LEVEL_SWITCHED, () => {
+        if (hls.currentLevel !== -1 && hls.currentLevel < hls.levels.length) {
+          setCurrentLevel(hls.currentLevel);
+        }
+      });
+
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (!data.fatal) return;
+        if (!recoveryAttempted.current) {
+          recoveryAttempted.current = true;
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          } else {
+            setError(new Error(`HLS Error: ${data.type} - ${data.details}`));
+          }
+        } else {
+          setError(new Error(`HLS Error: ${data.type} - ${data.details}`));
+        }
+      });
+
+      hls.loadSource(src);
+      hls.attachMedia(videoElement);
+
+      return () => {
+        hls.destroy();
+        hlsRef.current = null;
+        setHlsInstance(null);
+        setLevels([]);
+        setCurrentLevel(-1);
+        setError(null);
+        setSubtitleTracks([]);
+        setAudioTracks([]);
+        recoveryAttempted.current = false;
+      };
+    }
+
+    if (nativeHls) {
       videoElement.src = src;
       return () => {
         videoElement.removeAttribute('src');
@@ -96,84 +176,12 @@ export function useHls(
       };
     }
 
-    const hls = new Hls({
-      enableWorker: true,
-      lowLatencyMode: false, // lowLatencyMode causes timing glitches on VOD, not LL streams
-    });
-    hlsRef.current = hls;
-    setHlsInstance(hls);
-
-    if (config?.headers || config?.referrer) {
-      hls.config.xhrSetup = (xhr: XMLHttpRequest) => {
-        if (config.headers) {
-          for (const [k, v] of Object.entries(config.headers)) {
-            try {
-              xhr.setRequestHeader(k, v);
-            } catch {
-              /* header rejected by browser — skip */
-            }
-          }
-        }
-        if (config.referrer) {
-          try {
-            xhr.setRequestHeader('Referer', config.referrer);
-          } catch {
-            /* Referer is forbidden header in browsers */
-          }
-        }
-      };
-    }
-
-    const syncTracks = () => {
-      setSubtitleTracks(mapSubtitleTracks(hls));
-      setAudioTracks(mapAudioTracks(hls));
-    };
-
-    hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      setLevels(hls.levels || []);
-      setCurrentLevel(-1);
-      syncTracks();
-    });
-
-    hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, syncTracks);
-    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncTracks);
-
-    hls.on(Hls.Events.LEVEL_SWITCHED, () => {
-      if (hls.currentLevel !== -1 && hls.currentLevel < hls.levels.length) {
-        setCurrentLevel(hls.currentLevel);
-      }
-    });
-
-    hls.on(Hls.Events.ERROR, (_, data) => {
-      if (!data.fatal) return;
-      if (!recoveryAttempted.current) {
-        recoveryAttempted.current = true;
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-        } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          hls.startLoad();
-        } else {
-          setError(new Error(`HLS Error: ${data.type} - ${data.details}`));
-        }
-      } else {
-        setError(new Error(`HLS Error: ${data.type} - ${data.details}`));
-      }
-    });
-
-    hls.loadSource(src);
-    hls.attachMedia(videoElement);
-
-    return () => {
-      hls.destroy();
-      hlsRef.current = null;
-      setHlsInstance(null);
-      setLevels([]);
-      setCurrentLevel(-1);
-      setError(null);
-      setSubtitleTracks([]);
-      setAudioTracks([]);
-      recoveryAttempted.current = false;
-    };
+    setError(
+      new Error(
+        'Unsupported playback: neither hls.js nor native HLS is supported in this browser'
+      )
+    );
+    return;
   }, [videoElement, src, configKey]);
 
   const setLevel = (level: number) => {
