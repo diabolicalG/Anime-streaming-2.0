@@ -1,9 +1,24 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Play, Plus, Info } from 'lucide-react';
+import { Play, Plus, Info, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../services/api';
 import { anilistApi } from '../services/anilist';
 import { AnimeRail } from '../components/ui/AnimeCard';
 import { HeroSkeleton, RowSkeleton } from '../components/ui/Skeleton';
+import type { AniListMedia } from '../types/anilist';
+
+const ROTATION_INTERVAL_MS = 5000;
+
+// Pure selection: currently airing, popular (API already sorts by
+// POPULARITY_DESC, SCORE_DESC), with a valid title and artwork for the hero.
+export function eligibleMedia(media: AniListMedia[]) {
+  return media.filter(
+    (m) =>
+      m.status === 'RELEASING' &&
+      !!m.title?.userPreferred &&
+      !!(m.bannerImage || m.coverImage?.extraLarge || m.coverImage?.large)
+  );
+}
 
 function currentSeason(): 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL' {
   const month = new Date().getMonth() + 1;
@@ -41,69 +56,152 @@ export default function HomePage() {
     staleTime: 60 * 1000,
   });
 
-  const featured = seasonal.data?.media?.[0];
-  const rail = seasonal.data?.media?.slice(1, 13) ?? [];
+  // Eligible hero anime: currently airing, popular (already sorted by the API),
+  // with a valid title and artwork for the existing hero design.
+  const allMedia = seasonal.data?.media ?? [];
+  const eligible = useMemo(() => eligibleMedia(allMedia), [allMedia]);
+
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const featured = eligible[currentIndex];
   const seasonalLoading = seasonal.isLoading;
+
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopRotation = useCallback(() => {
+    if (intervalRef.current !== null) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  }, []);
+
+  const startRotation = useCallback(() => {
+    if (intervalRef.current !== null || eligible.length <= 1) return;
+    intervalRef.current = setInterval(() => {
+      setCurrentIndex((i) => (i + 1) % eligible.length);
+    }, ROTATION_INTERVAL_MS);
+  }, [eligible.length]);
+
+  const goTo = useCallback(
+    (index: number) => {
+      setCurrentIndex(index);
+      stopRotation();
+      startRotation();
+    },
+    [stopRotation, startRotation]
+  );
+
+  const next = useCallback(() => {
+    if (eligible.length <= 1) return;
+    goTo((currentIndex + 1) % eligible.length);
+  }, [currentIndex, eligible.length, goTo]);
+
+  const prev = useCallback(() => {
+    if (eligible.length <= 1) return;
+    goTo((currentIndex - 1 + eligible.length) % eligible.length);
+  }, [currentIndex, eligible.length, goTo]);
+
+  // Start automatic rotation when eligible data exists; clean up on unmount.
+  useEffect(() => {
+    startRotation();
+
+    const handleVisibility = () => {
+      if (document.hidden) stopRotation();
+      else startRotation();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      stopRotation();
+    };
+  }, [startRotation, stopRotation]);
+
+  const heroArt = featured
+    ? featured.bannerImage ||
+        featured.coverImage.extraLarge ||
+        featured.coverImage.large
+    : null;
 
   return (
     <div className="kuro-page">
       <div className="kuro-container">
-        <section className="kuro-hero" aria-label="Featured premiere">
+        <section
+          className="kuro-hero"
+          aria-label="Featured premiere"
+          onMouseEnter={stopRotation}
+          onMouseLeave={startRotation}
+        >
           {seasonalLoading ? (
             <HeroSkeleton />
           ) : (
             <>
-              {featured && (
-                <div className="kuro-hero-media">
-                  <img
-                    src={
-                      featured.bannerImage ||
-                      featured.coverImage.extraLarge ||
-                      featured.coverImage.large
-                    }
-                    alt=""
-                  />
-                </div>
-              )}
-              <div className="kuro-hero-overlay" />
-              <div className="kuro-hero-content">
-                <div className="kuro-eyebrow">FEATURED PREMIERE</div>
-                <h1>{featured?.title.userPreferred ?? ''}</h1>
-                <p>
-                  {featured?.description?.replace(/<[^>]*>/g, '').slice(0, 300) ??
-                    'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
-                </p>
-                <div className="kuro-meta-row">
-                  <strong>
-                    {featured?.status?.replace(/_/g, ' ') ?? 'RELEASING'}
-                  </strong>
-                  <span>•</span>
-                  <span>{featured?.episodes ?? '—'} episodes</span>
-                  <span>•</span>
-                  <span>Sub / Dub</span>
-                  {featured?.averageScore ? (
+              {featured && heroArt && (
+                <>
+                  <div className="kuro-hero-media">
+                    <img src={heroArt} alt="" />
+                  </div>
+                  {eligible.length > 1 && (
                     <>
-                      <span>•</span>
-                      <span>{(featured.averageScore / 10).toFixed(1)} score</span>
+                      <button
+                        type="button"
+                        aria-label="Previous"
+                        onClick={prev}
+                        style={heroNavStyle('left')}
+                      >
+                        <ChevronLeft size={22} strokeWidth={2} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next"
+                        onClick={next}
+                        style={heroNavStyle('right')}
+                      >
+                        <ChevronRight size={22} strokeWidth={2} />
+                      </button>
                     </>
-                  ) : null}
-                </div>
-                <div className="kuro-hero-actions">
-                  {featured ? (
-                    <a
-                      className="kuro-button kuro-button-primary"
-                      href={'/watch/' + featured.id + '/1'}
-                    >
-                      <Play size={16} fill="currentColor" /> Play
-                    </a>
-                  ) : null}
-                  {featured ? (
-                    <a className="kuro-button" href={'/anime/' + featured.id}>
-                      <Info size={16} /> More info
-                    </a>
-                  ) : null}
-                </div>
-              </div>
+                  )}
+                  <div className="kuro-hero-overlay" />
+                  <div className="kuro-hero-content">
+                    <div className="kuro-eyebrow">FEATURED PREMIERE</div>
+                    <h1>{featured.title.userPreferred}</h1>
+                    <p>
+                      {featured.description
+                        ? featured.description
+                          .replace(/<[^>]*>/g, '')
+                          .slice(0, 300)
+                        : 'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
+                    </p>
+                    <div className="kuro-meta-row">
+                      <strong>
+                        {featured.status.replace(/_/g, ' ') ?? 'RELEASING'}
+                      </strong>
+                      <span>•</span>
+                      <span>{featured.episodes ?? '—'} episodes</span>
+                      <span>•</span>
+                      <span>Sub / Dub</span>
+                      {featured.averageScore ? (
+                        <>
+                          <span>•</span>
+                          <span>
+                            {(featured.averageScore / 10).toFixed(1)} score
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                    <div className="kuro-hero-actions">
+                      <a
+                        className="kuro-button kuro-button-primary"
+                        href={'/watch/' + featured.id + '/1'}
+                      >
+                        <Play size={16} fill="currentColor" /> Play
+                      </a>
+                      <a className="kuro-button" href={'/anime/' + featured.id}>
+                        <Info size={16} /> More info
+                      </a>
+                    </div>
+                  </div>
+                </>
+              )}
             </>
           )}
         </section>
@@ -152,7 +250,7 @@ export default function HomePage() {
                             width: item.completed
                               ? '100%'
                               : Math.min(92, Math.max(7, item.position / 15)) +
-                                '%',
+                                  '%',
                           }}
                         />
                       </div>
@@ -179,9 +277,9 @@ export default function HomePage() {
             <AnimeRail
               title="New releases"
               eyebrow={'OBSIDIAN / 02'}
-              items={rail.slice(0, 6)}
+              items={allMedia.slice(1, 7)}
             />
-            <AnimeRail title="Trending" items={rail.slice(6, 12)} />
+            <AnimeRail title="Trending" items={allMedia.slice(7, 13)} />
           </>
         )}
         <section className="kuro-section">
@@ -209,4 +307,28 @@ export default function HomePage() {
       </div>
     </div>
   );
+}
+
+function heroNavStyle(side: 'left' | 'right') {
+  return {
+    position: 'absolute',
+    top: '50%',
+    [side]: 16,
+    transform: 'translateY(-50%)',
+    zIndex: 2,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 36,
+    height: 36,
+    borderRadius: 9999,
+    border: 'none',
+    background: 'rgba(0, 0, 0, 0.55)',
+    color: '#fff',
+    cursor: 'pointer',
+    opacity: 0.65,
+    transition: 'opacity 0.2s ease, background 0.2s ease',
+    ':hover': { opacity: 1, background: 'rgba(0, 0, 0, 0.75)' },
+    ':focus-visible': { opacity: 1, outline: '2px solid #fff' },
+  } as React.CSSProperties;
 }
