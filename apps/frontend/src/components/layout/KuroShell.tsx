@@ -1,7 +1,8 @@
 import { ReactNode, FormEvent } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Home, Compass, List, Search, UserCircle, Settings, LogOut } from 'lucide-react';
+import { Home, Compass, List, UserCircle, Settings, LogOut } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
+import { SearchAutocomplete } from './SearchAutocomplete';
 
 const navItems = [
   { to: '/', label: 'Home', icon: Home, end: true },
@@ -32,8 +33,9 @@ export function KuroShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <form className="kuro-search" onSubmit={submitSearch}>
-          <Search size={16} aria-hidden="true" />
-          <input name="q" aria-label="Search anime" placeholder="Search anime" />
+          <SearchAutocomplete
+            onSelect={(anime) => navigate('/anime/' + anime.id)}
+          />
         </form>
         <div className="kuro-user-actions">
           <NavLink to="/profile" className="kuro-icon-button" aria-label="Profile">
