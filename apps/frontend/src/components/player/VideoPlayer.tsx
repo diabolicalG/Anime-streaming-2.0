@@ -34,12 +34,13 @@ export function VideoPlayer({
   onEnded,
   onPause,
   onTimeUpdate,
-  onLevelsChange,
-  onSourceExpired,
   initialTime = 0,
   preferredSubtitleLang,
+  onLevelsChange,
+  onSourceExpired,
 }: VideoPlayerProps) {
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const [isBuffering, setIsBuffering] = useState(false);
 
   const {
     isPlaying,
@@ -381,12 +382,26 @@ export function VideoPlayer({
         setPlaybackRate(rate);
     };
 
+    // Buffering state handlers - native media events are the primary source of truth
+    // hls.js fragment/level loading events fire during normal pipeline operation
+    // and do not indicate actual buffering, so they are intentionally NOT used.
+    const handleWaiting = () => setIsBuffering(true);
+    const handleStalled = () => setIsBuffering(true);
+    const handleSeeking = () => setIsBuffering(true);
+    const handlePlaying = () => setIsBuffering(false);
+    const handleSeeked = () => setIsBuffering(false);
+
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
     video.addEventListener('play', handlePlay);
+    video.addEventListener('playing', handlePlaying);
     video.addEventListener('pause', handlePause);
     video.addEventListener('ended', handleEnded);
     video.addEventListener('error', handleError);
+    video.addEventListener('waiting', handleWaiting);
+    video.addEventListener('stalled', handleStalled);
+    video.addEventListener('seeking', handleSeeking);
+    video.addEventListener('seeked', handleSeeked);
     video.addEventListener('volumechange', handleVolumeChange);
     video.addEventListener('ratechange', handleRateChange);
 
@@ -394,9 +409,14 @@ export function VideoPlayer({
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
       video.removeEventListener('play', handlePlay);
+      video.removeEventListener('playing', handlePlaying);
       video.removeEventListener('pause', handlePause);
       video.removeEventListener('ended', handleEnded);
       video.removeEventListener('error', handleError);
+      video.removeEventListener('waiting', handleWaiting);
+      video.removeEventListener('stalled', handleStalled);
+      video.removeEventListener('seeking', handleSeeking);
+      video.removeEventListener('seeked', handleSeeked);
       video.removeEventListener('volumechange', handleVolumeChange);
       video.removeEventListener('ratechange', handleRateChange);
     };
@@ -451,6 +471,7 @@ export function VideoPlayer({
     readyFiredRef.current = false;
     lastReportedTimeRef.current = 0;
     cueBaseTimesRef.current = new WeakMap();
+    setIsBuffering(false);
   }, [sourceUrl]);
 
   useEffect(() => {
@@ -479,6 +500,13 @@ export function VideoPlayer({
           />
         ))}
       </video>
+
+      {isBuffering && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/40 z-10">
+          <div className="animate-spin rounded-full h-8 w-8 border-4 border-indigo-500 border-t-transparent"></div>
+          <span className="ml-2 text-sm text-white font-medium">Buffering…</span>
+        </div>
+      )}
 
       {mobile.isMobile && mobile.dataSaverRecommended && (
         <div className="mobile-data-saver" role="status">

@@ -64,6 +64,10 @@ mockHlsClass.Events = {
   LEVEL_SWITCHED: 'levelSwitched',
   ERROR: 'error',
 };
+mockHlsClass.ErrorTypes = {
+  NETWORK_ERROR: 'networkError',
+  MEDIA_ERROR: 'mediaError',
+};
 
 vi.mock('hls.js', () => ({
   default: mockHlsClass,
@@ -278,6 +282,78 @@ describe('useHls', () => {
       await unmount();
       expect(video.removeAttribute).toHaveBeenCalledWith('src');
       expect(video.load).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('error handling', () => {
+    it('logs non-fatal HLS errors instead of silently ignoring them', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const video = createVideoElement();
+      const { result } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      // Find the ERROR event handler registered via hls.on
+      const errorCall = mockOn.mock.calls.find(
+        (call) => call[0] === 'error'
+      );
+      expect(errorCall).toBeDefined();
+      const errorHandler = errorCall![1] as (
+        event: string,
+        data: {
+          fatal: boolean;
+          type: string;
+          details: string;
+          frag?: { level: number };
+        }
+      ) => void;
+
+      // Simulate a non-fatal buffer append error
+      errorHandler('error', {
+        fatal: false,
+        type: 'MEDIA_ERROR',
+        details: 'bufferAppendError',
+        frag: { level: 1 },
+      });
+
+      expect(warnSpy).toHaveBeenCalled();
+      // Non-fatal errors should not set the error state
+      expect(result.error).toBeNull();
+
+      warnSpy.mockRestore();
+    });
+
+    it('handles fatal HLS errors via recovery', async () => {
+      const video = createVideoElement();
+      await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      const errorCall = mockOn.mock.calls.find(
+        (call) => call[0] === 'error'
+      );
+      expect(errorCall).toBeDefined();
+      const errorHandler = errorCall![1] as (
+        event: string,
+        data: { fatal: boolean; type: string; details: string }
+      ) => void;
+
+      // Fatal media error should trigger recoverMediaError
+      act(() => {
+        errorHandler('error', {
+          fatal: true,
+          type: 'mediaError',
+          details: 'bufferAppendError',
+        });
+      });
+
+      expect(mockRecoverMediaError).toHaveBeenCalledTimes(1);
     });
   });
 });

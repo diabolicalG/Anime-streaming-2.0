@@ -137,7 +137,18 @@ export function useHls(
       });
 
       hls.on(Hls.Events.ERROR, (_, data) => {
-        if (!data.fatal) return;
+        if (!data.fatal) {
+          // Non-fatal HLS errors (e.g. bufferAppendError, audioTrackSwitchError,
+          // fragLoopLoadingError) can cause audio crackling or playback stalls
+          // without triggering recovery. Surface them so they are visible and
+          // can be acted upon instead of being silently dropped.
+          const fragInfo = data.frag ? `level=${data.frag.level}` : '';
+          console.warn(
+            `[hls.js] Non-fatal error: ${data.type} - ${data.details}`,
+            fragInfo
+          );
+          return;
+        }
         if (!recoveryAttempted.current) {
           recoveryAttempted.current = true;
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
