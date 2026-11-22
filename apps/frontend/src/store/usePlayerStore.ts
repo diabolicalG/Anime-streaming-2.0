@@ -60,7 +60,7 @@ const initialState = {
   currentSubtitle: null as SubtitleTrack | null,
   quality: 'auto',
   isPlaying: false,
-  volume: 1,
+  volume: 0.5,
   playbackRate: 1,
   currentTime: 0,
   duration: 0,

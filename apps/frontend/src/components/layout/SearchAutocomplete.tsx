@@ -109,7 +109,7 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
 
   return (
     <div className="kuro-search-wrapper" ref={containerRef}>
-      <form className="kuro-search" onSubmit={(event) => event.preventDefault()}>
+      <div className="kuro-search">
         <Search size={16} aria-hidden="true" />
         <input
           ref={inputRef}
@@ -122,7 +122,7 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
           autoComplete="off"
           spellCheck={false}
         />
-      </form>
+      </div>
       {open && (
         <div className="kuro-suggestions">
           {loading ? (
