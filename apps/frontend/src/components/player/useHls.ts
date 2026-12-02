@@ -101,12 +101,12 @@ export function useHls(
         backBufferLength: 30,
         startFragPrefetch: true,
         // Retry settings for flaky mobile networks.
-        fragLoadMaxRetry: 4,
-        fragLoadTimeout: 15_000,
-        fragLoadRetryDelay: 1000,
-        manifestLoadMaxRetry: 3,
-        manifestLoadTimeout: 15_000,
-        manifestLoadRetryDelay: 2000,
+        fragLoadingMaxRetry: 4,
+        fragLoadingTimeOut: 15_000,
+        fragLoadingRetryDelay: 1000,
+        manifestLoadingMaxRetry: 3,
+        manifestLoadingTimeOut: 15_000,
+        manifestLoadingRetryDelay: 2000,
       });
       hlsRef.current = hls;
       setHlsInstance(hls);
@@ -160,12 +160,17 @@ export function useHls(
         }
       });
 
+      const networkRetryRef = useRef(0);
+      const MAX_NETWORK_RETRIES = 3;
+
+      // Reset recovery state on successful fragment load so later blips can recover.
+      hls.on(Hls.Events.FRAG_LOADED, () => {
+        recoveryAttempted.current = false;
+        networkRetryRef.current = 0;
+      });
+
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal) {
-          // Non-fatal HLS errors (e.g. bufferAppendError, audioTrackSwitchError,
-          // fragLoopLoadingError) can cause audio crackling or playback stalls
-          // without triggering recovery. Surface them so they are visible and
-          // can be acted upon instead of being silently dropped.
           const fragInfo = data.frag ? `level=${data.frag.level}` : '';
           console.warn(
             `[hls.js] Non-fatal error: ${data.type} - ${data.details}`,
@@ -173,18 +178,40 @@ export function useHls(
           );
           return;
         }
-        if (!recoveryAttempted.current) {
-          recoveryAttempted.current = true;
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
-          } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            hls.startLoad();
-          } else {
-            setError(new Error(`HLS Error: ${data.type} - ${data.details}`));
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          if (networkRetryRef.current < MAX_NETWORK_RETRIES) {
+            networkRetryRef.current += 1;
+            const delay = Math.pow(2, networkRetryRef.current) * 1000; // backoff
+            setTimeout(() => {
+              if (hlsRef.current) hlsRef.current.startLoad();
+            }, delay);
+            return;
           }
-        } else {
-          setError(new Error(`HLS Error: ${data.type} - ${data.details}`));
+          // Exhausted retries — expose fatal error for source fallback.
+          setError(new Error(`HLS network error exhausted: ${data.details}`));
+          return;
         }
+
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (!recoveryAttempted.current) {
+            recoveryAttempted.current = true;
+            hls.recoverMediaError();
+            return;
+          }
+          // Second MEDIA_ERROR: swap audio codec, then recover again.
+          try {
+            hls.swapAudioCodec();
+            hls.recoverMediaError();
+            return;
+          } catch {
+            /* fall through to exposed error */
+          }
+          setError(new Error(`HLS media error: ${data.details}`));
+          return;
+        }
+
+        setError(new Error(`HLS Error: ${data.type} - ${data.details}`));
       });
 
       hls.loadSource(src);
