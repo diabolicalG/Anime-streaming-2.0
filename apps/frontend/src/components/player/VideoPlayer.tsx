@@ -215,13 +215,31 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quality, levelsKey, currentLevel, setLevel]);
 
-  // ---- Subtitle offset for NATIVE (non-HLS) sidecar tracks ----
-  useEffect(() => {
+  // ---- Subtitle offset: one-shot apply on cue load, optional poll when offset !== 0 ----
+  const offsetTimerRef = useRef<number | null>(null);
+  const clearOffsetTimer = () => {
+    if (offsetTimerRef.current !== null) {
+      window.clearInterval(offsetTimerRef.current);
+      offsetTimerRef.current = null;
+    }
+  };
+
+  const applySubtitleOffset = useCallback(() => {
     const video = videoElement;
     if (!video || !currentSubtitle) return;
-    if (currentSubtitle.url.startsWith('hls:')) return;
 
-    const applyOffset = () => {
+    const collectCues = (): TextTrackCue[] => {
+      const cues: TextTrackCue[] = [];
+      if (currentSubtitle.url.startsWith('hls:')) {
+        const idx = Number(currentSubtitle.url.slice(4));
+        const track = (hls as unknown as {
+          subtitleTracks?: Array<{ cues?: TextTrackCue[] }>;
+        }).subtitleTracks?.[idx];
+        if (track?.cues) {
+          for (let j = 0; j < track.cues.length; j += 1) cues.push(track.cues[j]);
+        }
+        return cues;
+      }
       for (let i = 0; i < video.textTracks.length; i += 1) {
         const track = video.textTracks[i];
         if (
@@ -229,77 +247,51 @@ export function VideoPlayer({
           track.language !== currentSubtitle.lang
         )
           continue;
-        const cues = track.cues;
-        if (!cues) continue;
-        for (let j = 0; j < cues.length; j += 1) {
-          const cue = cues[j];
-          if (!cueBaseTimesRef.current.has(cue)) {
-            cueBaseTimesRef.current.set(cue, {
-              start: cue.startTime,
-              end: cue.endTime,
-            });
-          }
-          const base = cueBaseTimesRef.current.get(cue)!;
-          cue.startTime = Math.max(0, base.start + subtitleOffset);
-          cue.endTime = Math.max(cue.startTime, base.end + subtitleOffset);
-        }
+        const src = track.cues;
+        if (src) for (let j = 0; j < src.length; j += 1) cues.push(src[j]);
       }
+      return cues;
     };
 
-    applyOffset();
-    const timer = window.setInterval(applyOffset, 500);
-    return () => window.clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoElement, currentSubtitle, subtitleOffset]);
+    const cues = collectCues();
+    for (const cue of cues) {
+      if (!cueBaseTimesRef.current.has(cue)) {
+        cueBaseTimesRef.current.set(cue, {
+          start: cue.startTime,
+          end: cue.endTime,
+        });
+      }
+      const base = cueBaseTimesRef.current.get(cue)!;
+      cue.startTime = Math.max(0, base.start + subtitleOffset);
+      cue.endTime = Math.max(cue.startTime, base.end + subtitleOffset);
+    }
+  }, [videoElement, currentSubtitle, hls, subtitleOffset]);
 
-  // ---- Subtitle offset for HLS subtitles ----
+  // One-shot apply whenever offset, subtitle, or hls changes.
   useEffect(() => {
-    if (!hls) return;
-    if (!currentSubtitle?.url.startsWith('hls:')) return;
+    if (!videoElement || !currentSubtitle) return;
+    applySubtitleOffset();
+  }, [videoElement, currentSubtitle, applySubtitleOffset]);
 
-    const idx = Number(currentSubtitle.url.slice(4));
-    if (Number.isNaN(idx) || idx < 0) return;
+  // Poll only when offset is nonzero (late-loaded cues may not exist yet).
+  useEffect(() => {
+    clearOffsetTimer();
+    if (subtitleOffset !== 0) {
+      offsetTimerRef.current = window.setInterval(applySubtitleOffset, 500);
+    }
+    return () => clearOffsetTimer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtitleOffset, applySubtitleOffset]);
 
-    const applyOffset = () => {
-      const track = (hls as unknown as {
-        subtitleTracks?: Array<{ cues?: TextTrackCue[] }>;
-      }).subtitleTracks?.[idx];
-      const cues: TextTrackCue[] | undefined =
-        track?.cues ??
-        (() => {
-          const video = videoElement;
-          if (!video) return undefined;
-          for (let i = 0; i < video.textTracks.length; i += 1) {
-            const vt = video.textTracks[i];
-            if (vt.mode === 'showing') {
-              const list: TextTrackCue[] = [];
-              const src = vt.cues;
-              if (src) for (let j = 0; j < src.length; j += 1) list.push(src[j]);
-              return list;
-            }
-          }
-          return undefined;
-        })();
-
-      if (!cues) return;
-
-      for (const cue of cues) {
-        if (!cueBaseTimesRef.current.has(cue)) {
-          cueBaseTimesRef.current.set(cue, {
-            start: cue.startTime,
-            end: cue.endTime,
-          });
-        }
-        const base = cueBaseTimesRef.current.get(cue)!;
-        cue.startTime = Math.max(0, base.start + subtitleOffset);
-        cue.endTime = Math.max(cue.startTime, base.end + subtitleOffset);
-      }
-    };
-
-    applyOffset();
-    const timer = window.setInterval(applyOffset, 500);
-    return () => window.clearInterval(timer);
-  }, [hls, currentSubtitle, subtitleOffset, videoElement]);
+  // cuechange-driven apply so late-loaded cues get the offset without polling.
+  useEffect(() => {
+    const video = videoElement;
+    if (!video || !currentSubtitle) return;
+    const handler = () => applySubtitleOffset();
+    video.addEventListener('cuechange', handler);
+    return () => video.removeEventListener('cuechange', handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoElement, currentSubtitle, applySubtitleOffset]);
 
   // ---- Preferred subtitle language for HLS subtitles ----
   useEffect(() => {

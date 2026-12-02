@@ -1,5 +1,5 @@
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { useCallback, useEffect, useMemo, useRef, useState, lazy } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -142,7 +142,7 @@ export default function WatchPage() {
     },
     onPrevEpisode: () => {
       if (prevEpisode != null) {
-        window.location.href = `/watch/${anilistId}/${prevEpisode}`;
+        navigate(`/watch/${anilistId}/${prevEpisode}`);
       }
     },
   });
@@ -261,7 +261,7 @@ export default function WatchPage() {
         position: t,
         completed,
       });
-      void fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/user/history`, {
+      void fetch(`${import.meta.env.VITE_API_URL || ''}/api/user/history`, {
         method: 'POST',
         keepalive: true,
         credentials: 'include',
@@ -523,7 +523,14 @@ export default function WatchPage() {
         <div>
           <div className={`kuro-player-frame ${isCompact ? 'kuro-player-frame-compact' : ''}`}>
             <PlayerErrorBoundary onReset={() => void refetch()}>
-              <VideoPlayer
+              <Suspense
+                fallback={
+                  <div className="kuro-player-frame-skeleton">
+                    <div className="skeleton" style={{ width: '100%', height: '56%', margin: 'auto' }} />
+                  </div>
+                }
+              >
+                <VideoPlayer
                 source={currentSource}
                 onSourceExpired={() => void refetch()}
                 initialTime={initialTimeForEpisode}
@@ -544,6 +551,7 @@ export default function WatchPage() {
                 onLevelsChange={setLevels}
                 onError={handlePlayerError}
               />
+              </Suspense>
             </PlayerErrorBoundary>
             <AutoNextOverlay
               visible={showAutoNext && nextEpisode != null}
@@ -725,12 +733,20 @@ export default function WatchPage() {
               </div>
             </div>
             <div className="kuro-episode-strip-track">
-              {allEpisodeNumbers.slice(0, 24).map((n) => (
-                <div
-                  key={n}
-                  className={n === epNum ? 'kuro-episode-strip-card is-current' : 'kuro-episode-strip-card'}
-                  onClick={() => navigate(`/watch/${anilistId}/${n}`)}
-                >
+              {visibleEpisodes.map((n) => {
+                const isWatched = n === epNum && isCompleted;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    className={
+                    n === epNum
+                      ? 'kuro-episode-strip-card is-current' +
+                        (isWatched ? ' is-watched' : '')
+                      : 'kuro-episode-strip-card'
+                  }
+                    onClick={() => navigate(`/watch/${anilistId}/${n}`)}
+                  >
                   <div className="kuro-episode-strip-thumb">
                     {coverImg && <img src={coverImg} alt={`Episode ${n}`} loading="lazy" />}
                     <div className="kuro-card-scrim" />
@@ -738,7 +754,7 @@ export default function WatchPage() {
                     <div className="kuro-episode-strip-play">▶</div>
                   </div>
                   <div className="kuro-episode-strip-label">Episode {n}</div>
-                </div>
+                </button>
               ))}
             </div>
           </section>
