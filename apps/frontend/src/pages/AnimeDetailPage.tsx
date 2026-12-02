@@ -14,6 +14,7 @@ import {
 import { anilistApi } from '../services/anilist';
 import { api } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { useShallow } from 'zustand/react/shallow';
 import { useAuthStore } from '../store/useAuthStore';
 import { VideoPlayer } from '../components/player/VideoPlayer';
 import { AnimeCard } from '../components/ui/AnimeCard';
@@ -39,7 +40,16 @@ export default function AnimeDetailPage() {
     currentSubtitle,
     selectSubtitle,
     setCurrentTime,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((state) => ({
+      setSources: state.setSources,
+      currentSource: state.currentSource,
+      subtitles: state.subtitles,
+      currentSubtitle: state.currentSubtitle,
+      selectSubtitle: state.selectSubtitle,
+      setCurrentTime: state.setCurrentTime,
+    }))
+  );
 
   const [selectedEpisode, setSelectedEpisode] = useState<number>(1);
   const [saveState, setSaveState] = useState<SaveState>('idle');
@@ -192,103 +202,86 @@ export default function AnimeDetailPage() {
 
   return (
     <div className="kuro-container kuro-page" style={{ maxWidth: 1400 }}>
-      {/* Top Breadcrumb / Title Bar */}
-      <div style={{ marginBottom: 20 }}>
-        <h1 style={{ fontSize: 24, margin: 0 }}>{anime.title.english || anime.title.romaji || anime.title.userPreferred}</h1>
-        <p className="kuro-history-meta">
+      <div className="kuro-page-head">
+        <div className="kuro-eyebrow">NOW SHOWING</div>
+        <h1 className="kuro-page-title">
+          {anime.title.english || anime.title.romaji || anime.title.userPreferred}
+        </h1>
+        <p className="kuro-page-copy">
           {(anime.title.english ? anime.title.romaji : anime.title.native) || ''} · {anime.season ?? '—'}{' '}
           {anime.seasonYear ?? ''} · {anime.format}
         </p>
       </div>
 
       {/* Main Two-Column Layout */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 24, alignItems: 'start' }}>
+      <div className="kuro-detail-layout">
         
         {/* ================= LEFT COLUMN (PLAYER & INFO) ================= */}
         <div>
           {/* Video Player */}
-          <div
-            className="kuro-player-frame"
-            style={{
-              aspectRatio: '16/9',
-              width: '100%',
-              background: '#000',
-              borderRadius: 12,
-              overflow: 'hidden',
-              position: 'relative',
-            }}
-          >
-            {sourceQuery.isLoading || sourceQuery.isFetching ? (
-              <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--kuro-muted)', flexDirection: 'column', gap: 12 }}>
-                <Loader2 size={32} className="animate-spin" />
-                <span>Loading episode {selectedEpisode}…</span>
+          <div className="kuro-panel kuro-player-wrapper">
+            <div className="kuro-player-frame">
+              <div style={{ aspectRatio: '16/9', width: '100%', background: '#000', borderRadius: 12, overflow: 'hidden', position: 'relative' }}>
+                {sourceQuery.isLoading || sourceQuery.isFetching ? (
+                  <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--kuro-muted)', flexDirection: 'column', gap: 12 }}>
+                    <Loader2 size={32} className="kuro-spin" />
+                    <span>Loading episode {selectedEpisode}…</span>
+                  </div>
+                ) : sourceQuery.isError || !sourceQuery.data?.length ? (
+                  <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--kuro-muted)', flexDirection: 'column', gap: 12 }}>
+                    <AlertCircle size={32} />
+                    <span>Could not load video source.</span>
+                    <button className="kuro-button" onClick={() => void sourceQuery.refetch()}>Retry</button>
+                  </div>
+                ) : (
+                  <VideoPlayer
+                    source={currentSource}
+                    onSourceExpired={() => void sourceQuery.refetch()}
+                    onEnded={() => {
+                      if (selectedEpisode < totalEpisodes) handleEpisodeSelect(selectedEpisode + 1);
+                    }}
+                    onTimeUpdate={(time) => setCurrentTime(time)}
+                  />
+                )}
               </div>
-            ) : sourceQuery.isError || !sourceQuery.data?.length ? (
-              <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--kuro-muted)', flexDirection: 'column', gap: 12 }}>
-                <AlertCircle size={32} />
-                <span>Could not load video source.</span>
-                <button className="kuro-button" onClick={() => void sourceQuery.refetch()}>Retry</button>
-              </div>
-            ) : (
-              <VideoPlayer
-                source={currentSource}
-                onSourceExpired={() => void sourceQuery.refetch()}
-                onEnded={() => {
-                  if (selectedEpisode < totalEpisodes) handleEpisodeSelect(selectedEpisode + 1);
-                }}
-                onTimeUpdate={(time) => setCurrentTime(time)}
-              />
-            )}
-          </div>
-
-          {/* Server / Audio Controls Bar */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '12px 16px',
-              background: 'var(--kuro-surface)',
-              border: '1px solid var(--kuro-border)',
-              borderTop: 'none',
-              borderRadius: '0 0 12px 12px',
-              flexWrap: 'wrap',
-              gap: 12,
-            }}
-          >
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <button
-                className="kuro-button"
-                onClick={() => handleEpisodeSelect(selectedEpisode - 1)}
-                disabled={selectedEpisode <= 1}
-                style={{ padding: '0 12px', minHeight: 32 }}
-              >
-                <ChevronLeft size={16} /> Prev
-              </button>
-              <button
-                className="kuro-button"
-                onClick={() => handleEpisodeSelect(selectedEpisode + 1)}
-                disabled={selectedEpisode >= totalEpisodes}
-                style={{ padding: '0 12px', minHeight: 32 }}
-              >
-                Next <ChevronRight size={16} />
-              </button>
             </div>
 
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <span style={{ fontSize: 12, color: 'var(--kuro-muted)' }}>Audio:</span>
-              <button
-                onClick={toggleAudioMode}
-                className="kuro-button kuro-button-primary"
-                style={{ minHeight: 32, padding: '0 16px' }}
-              >
-                {audioMode.toUpperCase()}
-              </button>
-              
-              <span style={{ fontSize: 12, color: 'var(--kuro-muted)', marginLeft: 12 }}>Server:</span>
-              <button className="kuro-button kuro-button-primary" style={{ minHeight: 32, padding: '0 16px' }}>
-                HD-1
-              </button>
+            {/* Server / Audio Controls Bar */}
+            <div className="kuro-player-controls-bar">
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <button
+                  className="kuro-button"
+                  onClick={() => handleEpisodeSelect(selectedEpisode - 1)}
+                  disabled={selectedEpisode <= 1}
+                  style={{ padding: '0 12px', minHeight: 32 }}
+                >
+                  <ChevronLeft size={16} /> Prev
+                </button>
+                <button
+                  className="kuro-button"
+                  onClick={() => handleEpisodeSelect(selectedEpisode + 1)}
+                  disabled={selectedEpisode >= totalEpisodes}
+                  style={{ padding: '0 12px', minHeight: 32 }}
+                >
+                  Next <ChevronRight size={16} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <span style={{ fontSize: 12, color: 'var(--kuro-muted)' }}>Audio:</span>
+                <button
+                  onClick={toggleAudioMode}
+                  className="kuro-button kuro-button-primary"
+                  style={{ minHeight: 32, padding: '0 16px' }}
+                >
+                  {audioMode.toUpperCase()}
+                </button>
+                
+                <span style={{ fontSize: 12, color: 'var(--kuro-muted)', marginLeft: 12 }}>Server:</span>
+                <button className="kuro-button kuro-button-primary" style={{ minHeight: 32, padding: '0 16px' }}>
+                  HD-1
+                </button>
+              </div>
             </div>
           </div>
 
@@ -310,13 +303,13 @@ export default function AnimeDetailPage() {
           )}
 
           {/* Show Info / Actions */}
-          <div style={{ marginTop: 24, display: 'flex', gap: 20, alignItems: 'flex-start' }}>
+          <div className="kuro-show-info">
             <img
               src={anime.coverImage.large}
               alt=""
-              style={{ width: 120, borderRadius: 8, border: '1px solid var(--kuro-border)' }}
+              className="kuro-detail-cover"
             />
-            <div style={{ flex: 1 }}>
+            <div>
               <h2 style={{ margin: '0 0 8px 0', fontSize: 20 }}>Watching Episode {selectedEpisode}</h2>
               <p className="kuro-page-copy" style={{ fontSize: 14, marginBottom: 16 }}>
                 {anime.description?.replace(/<[^>]*>/g, '') || 'No description available.'}
@@ -356,95 +349,86 @@ export default function AnimeDetailPage() {
         </div>
 
         {/* ================= RIGHT COLUMN (EPISODES SIDEBAR) ================= */}
-        <aside
-          style={{
-            background: 'var(--kuro-surface)',
-            border: '1px solid var(--kuro-border)',
-            borderRadius: 12,
-            display: 'flex',
-            flexDirection: 'column',
-            height: 'calc(100vh - 120px)',
-            position: 'sticky',
-            top: 90,
-          }}
-        >
-          {/* Sidebar Header */}
-          <div style={{ padding: 16, borderBottom: '1px solid var(--kuro-border)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h3 style={{ margin: 0, fontSize: 16 }}>Episodes</h3>
-              <button
-                className="kuro-small-button"
-                style={{ width: 'auto', flex: 'none' }}
-                onClick={toggleAudioMode}
-              >
-                {audioMode === 'sub' ? 'Sub | Dub' : 'Sub | Dub'}
-              </button>
+        <aside className="kuro-episodes-panel">
+          <div style={{ height: 'calc(100vh - 120px)', position: 'sticky', top: 90, display: 'flex', flexDirection: 'column' }}>
+            {/* Sidebar Header */}
+            <div style={{ padding: 16, borderBottom: '1px solid var(--kuro-border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Episodes</h3>
+                <button
+                  className="kuro-small-button"
+                  style={{ width: 'auto', flex: 'none' }}
+                  onClick={toggleAudioMode}
+                >
+                  {audioMode === 'sub' ? 'Sub | Dub' : 'Sub | Dub'}
+                </button>
+              </div>
+              <div style={{ position: 'relative' }}>
+                <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--kuro-muted)' }} />
+                <input
+                  type="text"
+                  placeholder="Find episode..."
+                  value={epSearch}
+                  onChange={(e) => setEpSearch(e.target.value)}
+                  className="kuro-field-input"
+                  style={{ paddingLeft: 34, width: '100%', background: 'var(--kuro-bg-soft)' }}
+                />
+              </div>
             </div>
-            <div style={{ position: 'relative' }}>
-              <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--kuro-muted)' }} />
-              <input
-                type="text"
-                placeholder="Find episode..."
-                value={epSearch}
-                onChange={(e) => setEpSearch(e.target.value)}
-                className="kuro-field-input"
-                style={{ paddingLeft: 34, width: '100%', background: 'var(--kuro-bg-soft)' }}
-              />
-            </div>
-          </div>
 
-          {/* Episode List */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
-            {filteredEpisodes.map((ep) => (
-              <button
-                key={ep}
-                onClick={() => {
-                  handleEpisodeSelect(ep);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  width: '100%',
-                  padding: '12px 16px',
-                  background: selectedEpisode === ep ? 'rgba(155,108,255,.15)' : 'transparent',
-                  border: 'none',
-                  borderLeft: selectedEpisode === ep ? '3px solid var(--kuro-accent)' : '3px solid transparent',
-                  color: selectedEpisode === ep ? '#fff' : 'var(--kuro-muted)',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  transition: 'background 0.15s',
-                }}
-                onMouseEnter={(e) => {
-                  if (selectedEpisode !== ep) e.currentTarget.style.background = 'rgba(255,255,255,.03)';
-                }}
-                onMouseLeave={(e) => {
-                  if (selectedEpisode !== ep) e.currentTarget.style.background = 'transparent';
-                }}
-              >
-                <span
+            {/* Episode List */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
+              {filteredEpisodes.map((ep) => (
+                <button
+                  key={ep}
+                  onClick={() => {
+                    handleEpisodeSelect(ep);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
                   style={{
-                    display: 'inline-flex',
+                    display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    width: 28,
-                    height: 28,
-                    borderRadius: 6,
-                    background: selectedEpisode === ep ? 'var(--kuro-accent)' : 'rgba(255,255,255,.05)',
-                    color: selectedEpisode === ep ? '#fff' : 'inherit',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    marginRight: 12,
-                    flexShrink: 0,
+                    width: '100%',
+                    padding: '12px 16px',
+                    background: selectedEpisode === ep ? 'rgba(155,108,255,.15)' : 'transparent',
+                    border: 'none',
+                    borderLeft: selectedEpisode === ep ? '3px solid var(--kuro-accent)' : '3px solid transparent',
+                    color: selectedEpisode === ep ? '#fff' : 'var(--kuro-muted)',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    transition: 'background 0.15s',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (selectedEpisode !== ep) e.currentTarget.style.background = 'rgba(255,255,255,.03)';
+                  }}
+                  onMouseLeave={(e) => {
+                    if (selectedEpisode !== ep) e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  {ep}
-                </span>
-                <span style={{ fontSize: 13, fontWeight: selectedEpisode === ep ? 600 : 400 }}>
-                  Episode {ep}
-                </span>
-              </button>
-            ))}
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 28,
+                      height: 28,
+                      borderRadius: 6,
+                      background: selectedEpisode === ep ? 'var(--kuro-accent)' : 'rgba(255,255,255,.05)',
+                      color: selectedEpisode === ep ? '#fff' : 'inherit',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      marginRight: 12,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {ep}
+                  </span>
+                  <span style={{ fontSize: 13, fontWeight: selectedEpisode === ep ? 600 : 400 }}>
+                    Episode {ep}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         </aside>
       </div>

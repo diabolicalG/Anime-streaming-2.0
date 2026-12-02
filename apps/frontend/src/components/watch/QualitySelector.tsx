@@ -1,11 +1,15 @@
 import { usePlayerStore } from '../../store/usePlayerStore';
+import { useShallow } from 'zustand/react/shallow';
 
 interface QualitySelectorProps {
   availableLevels: { height: number; bitrate: number }[];
 }
 
 export function QualitySelector({ availableLevels }: QualitySelectorProps) {
-  const { quality, setQuality } = usePlayerStore();
+  const { quality } = usePlayerStore(
+    useShallow((state) => ({ quality: state.quality }))
+  );
+  const setQuality = usePlayerStore((s) => s.setQuality);
 
   const heights = Array.from(
     new Set(availableLevels.map((l) => l.height))

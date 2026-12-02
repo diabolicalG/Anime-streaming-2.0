@@ -1,4 +1,5 @@
 import { usePlayerStore } from '../../store/usePlayerStore';
+import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource } from '../../types/streaming';
 
 interface SourceSelectorProps {
@@ -53,7 +54,13 @@ function role(index: number, total: number): 'Primary' | 'Backup' | 'Fallback' {
 }
 
 export function SourceSelector({ onRetry }: SourceSelectorProps) {
-  const { sources, currentSource, selectSource } = usePlayerStore();
+  const { sources, currentSource } = usePlayerStore(
+    useShallow((state) => ({
+      sources: state.sources,
+      currentSource: state.currentSource,
+    }))
+  );
+  const selectSource = usePlayerStore((s) => s.selectSource);
 
   return (
     <div className="source-selector">

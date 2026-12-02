@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePlayerStore } from '../../store/usePlayerStore';
+import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
 import { useHls } from './useHls';
 import { useMobilePlayer } from '../../hooks/useMobilePlayer';
@@ -40,27 +41,40 @@ export function VideoPlayer({
   onSourceExpired,
 }: VideoPlayerProps) {
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const [isBuffering, setIsBuffering] = useState(false);
 
   const {
     isPlaying,
     volume,
     playbackRate,
     quality,
-    setPlaying,
-    setCurrentTime,
-    setDuration,
-    setVolume,
-    setPlaybackRate,
-    setQuality,
     currentSubtitle,
     subtitleOffset,
     subtitleStyle,
-    setManifestSubtitles,
-    setAudioTracks,
-    setAudioTrack,
     audioTrack,
-    selectSubtitle,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((state) => ({
+      isPlaying: state.isPlaying,
+      volume: state.volume,
+      playbackRate: state.playbackRate,
+      quality: state.quality,
+      currentSubtitle: state.currentSubtitle,
+      subtitleOffset: state.subtitleOffset,
+      subtitleStyle: state.subtitleStyle,
+      audioTrack: state.audioTrack,
+    }))
+  );
+
+  const setPlaying = usePlayerStore((s) => s.setPlaying);
+  const setCurrentTime = usePlayerStore((s) => s.setCurrentTime);
+  const setDuration = usePlayerStore((s) => s.setDuration);
+  const setVolume = usePlayerStore((s) => s.setVolume);
+  const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
+  const setQuality = usePlayerStore((s) => s.setQuality);
+  const setManifestSubtitles = usePlayerStore((s) => s.setManifestSubtitles);
+  const setAudioTracks = usePlayerStore((s) => s.setAudioTracks);
+  const setAudioTrack = usePlayerStore((s) => s.setAudioTrack);
+  const selectSubtitle = usePlayerStore((s) => s.selectSubtitle);
 
   const {
     hls,
@@ -324,7 +338,7 @@ export function VideoPlayer({
 
       callbacksRef.current.onTimeUpdate?.(ct, dur);
 
-      if (Math.abs(ct - lastReportedTimeRef.current) >= 0.5) {
+      if (Math.abs(ct - lastReportedTimeRef.current) >= 1) {
         lastReportedTimeRef.current = ct;
         setCurrentTime(ct);
       }
@@ -381,22 +395,52 @@ export function VideoPlayer({
         setPlaybackRate(rate);
     };
 
+    // Buffering state handlers - native media events are the source of truth
+    // hls.js fragment/level loading events fire during normal pipeline operation
+    // and do not indicate actual buffering, so they are intentionally NOT used.
+    const handleWaiting = () => setIsBuffering(true);
+    const handleStalled = () => setIsBuffering(true);
+    const handleSeeking = () => setIsBuffering(true);
+    const handlePlaying = () => setIsBuffering(false);
+    const handleSeeked = () => setIsBuffering(false);
+    const handleCanPlay = () => setIsBuffering(false);
+    const handleLoadStart = () => setIsBuffering(true);
+
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
     video.addEventListener('play', handlePlay);
+    video.addEventListener('playing', handlePlaying);
     video.addEventListener('pause', handlePause);
     video.addEventListener('ended', handleEnded);
     video.addEventListener('error', handleError);
+    video.addEventListener('waiting', handleWaiting);
+    video.addEventListener('stalled', handleStalled);
+    video.addEventListener('seeking', handleSeeking);
+    video.addEventListener('seeked', handleSeeked);
+    video.addEventListener('canplay', handleCanPlay);
+    video.addEventListener('loadstart', handleLoadStart);
     video.addEventListener('volumechange', handleVolumeChange);
     video.addEventListener('ratechange', handleRateChange);
+
+    // Immediate check: if video already has enough data buffered, don't show spinner
+    if (video.readyState >= 3) {
+      setIsBuffering(false);
+    }
 
     return () => {
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
       video.removeEventListener('play', handlePlay);
+      video.removeEventListener('playing', handlePlaying);
       video.removeEventListener('pause', handlePause);
       video.removeEventListener('ended', handleEnded);
       video.removeEventListener('error', handleError);
+      video.removeEventListener('waiting', handleWaiting);
+      video.removeEventListener('stalled', handleStalled);
+      video.removeEventListener('seeking', handleSeeking);
+      video.removeEventListener('seeked', handleSeeked);
+      video.removeEventListener('canplay', handleCanPlay);
+      video.removeEventListener('loadstart', handleLoadStart);
       video.removeEventListener('volumechange', handleVolumeChange);
       video.removeEventListener('ratechange', handleRateChange);
     };
@@ -479,6 +523,13 @@ export function VideoPlayer({
           />
         ))}
       </video>
+
+      {isBuffering && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/40 z-10">
+          <div className="animate-spin rounded-full h-8 w-8 border-4 border-indigo-500 border-t-transparent"></div>
+          <span className="ml-2 text-sm text-white font-medium">Buffering…</span>
+        </div>
+      )}
 
       {mobile.isMobile && mobile.dataSaverRecommended && (
         <div className="mobile-data-saver" role="status">

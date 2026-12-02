@@ -1,19 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePlayerStore } from '../../store/usePlayerStore';
+import { useShallow } from 'zustand/react/shallow';
 
 export function SubtitleMenu() {
   const {
     subtitles,
     currentSubtitle,
-    selectSubtitle,
     subtitleOffset,
-    setSubtitleOffset,
     subtitleStyle,
-    setSubtitleStyle,
     audioTracks,
     audioTrack,
-    setAudioTrack,
-  } = usePlayerStore();
+  } = usePlayerStore(
+    useShallow((state) => ({
+      subtitles: state.subtitles,
+      currentSubtitle: state.currentSubtitle,
+      subtitleOffset: state.subtitleOffset,
+      subtitleStyle: state.subtitleStyle,
+      audioTracks: state.audioTracks,
+      audioTrack: state.audioTrack,
+    }))
+  );
+  const selectSubtitle = usePlayerStore((s) => s.selectSubtitle);
+  const setSubtitleOffset = usePlayerStore((s) => s.setSubtitleOffset);
+  const setSubtitleStyle = usePlayerStore((s) => s.setSubtitleStyle);
+  const setAudioTrack = usePlayerStore((s) => s.setAudioTrack);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
