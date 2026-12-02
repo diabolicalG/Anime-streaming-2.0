@@ -735,27 +735,34 @@ export default function WatchPage() {
             <div className="kuro-episode-strip-track">
               {visibleEpisodes.map((n) => {
                 const isWatched = n === epNum && isCompleted;
+                const cls =
+                  n === epNum
+                    ? 'kuro-episode-strip-card is-current' +
+                      (isWatched ? ' is-watched' : '')
+                    : 'kuro-episode-strip-card';
                 return (
                   <button
                     key={n}
                     type="button"
-                    className={
-                    n === epNum
-                      ? 'kuro-episode-strip-card is-current' +
-                        (isWatched ? ' is-watched' : '')
-                      : 'kuro-episode-strip-card'
-                  }
+                    className={cls}
                     onClick={() => navigate(`/watch/${anilistId}/${n}`)}
                   >
-                  <div className="kuro-episode-strip-thumb">
-                    {coverImg && <img src={coverImg} alt={`Episode ${n}`} loading="lazy" />}
-                    <div className="kuro-card-scrim" />
-                    <span className="kuro-episode-strip-badge">EP {n}</span>
-                    <div className="kuro-episode-strip-play">▶</div>
-                  </div>
-                  <div className="kuro-episode-strip-label">Episode {n}</div>
-                </button>
-              ))}
+                    <div className="kuro-episode-strip-thumb">
+                      {coverImg && (
+                        <img
+                          src={coverImg}
+                          alt={`Episode ${n}`}
+                          loading="lazy"
+                        />
+                      )}
+                      <div className="kuro-card-scrim" />
+                      <span className="kuro-episode-strip-badge">EP {n}</span>
+                      <div className="kuro-episode-strip-play">▶</div>
+                    </div>
+                    <div className="kuro-episode-strip-label">Episode {n}</div>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
