@@ -41,6 +41,11 @@ const VideoPlayer = lazy(() =>
 
 const CHUNK_SIZE = 100;
 
+// When true, an unrecoverable hls.js error auto-falls back to the next source
+// in sources[] via selectSource before showing the error UI. Flip to false to
+// disable server-switching entirely.
+const ENABLE_SOURCE_AUTO_FALLBACK = true;
+
 function cleanDescription(s: string | null | undefined): string {
   if (!s) return '';
   return s.replace(/<br\s*\/?>/gi, ' ').replace(/\s+/g, ' ').trim();
@@ -61,6 +66,7 @@ export default function WatchPage() {
   const setSources = usePlayerStore((s) => s.setSources);
   const setPlaying = usePlayerStore((s) => s.setPlaying);
   const setCurrentTime = usePlayerStore((s) => s.setCurrentTime);
+  const selectSource = usePlayerStore((s) => s.selectSource);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
 
   const [sources, setSourcesState] = useState<StreamSource[]>([]);
@@ -73,6 +79,12 @@ export default function WatchPage() {
   const [chunkIndex, setChunkIndex] = useState(0);
   const [savingList, setSavingList] = useState<'idle' | 'saving' | 'saved'>(
     'idle'
+  );
+  const [failedSourceUrls, setFailedSourceUrls] = useState<Set<string>>(
+    new Set()
+  );
+  const [switchedServerNotice, setSwitchedServerNotice] = useState<string | null>(
+    null
   );
 
   const { reactions, setReaction } = useEpisodeReactions(animeIdNum, epNum);
@@ -153,6 +165,8 @@ export default function WatchPage() {
   useEffect(() => {
     setSources([]);
     setSourcesState([]);
+    setFailedSourceUrls(new Set());
+    setSwitchedServerNotice(null);
   }, [animeIdNum, epNum, setSources]);
 
   useEffect(() => {
@@ -306,6 +320,40 @@ export default function WatchPage() {
     setPlaying(true);
     goToNext();
   }, [goToNext, setPlaying]);
+
+  const handlePlayerError = useCallback(
+    (_err: Error) => {
+      if (!ENABLE_SOURCE_AUTO_FALLBACK) return;
+
+      const currentUrl = currentSource?.url;
+      if (currentUrl) {
+        setFailedSourceUrls((prev) => new Set([...prev, currentUrl]));
+      }
+
+      // Find next unfailed source in the existing sources array.
+      const nextIdx = sources.findIndex(
+        (s) => !failedSourceUrls.has(s.url) && s.url !== currentUrl
+      );
+      const nextSource = nextIdx >= 0 ? sources[nextIdx] : null;
+      if (nextSource) {
+        const label = (() => {
+          try {
+            const hostname = new URL(nextSource.url).hostname.replace(/^www\./, '');
+            return hostname.split('.')[0];
+          } catch {
+            return `Server ${nextIdx + 1}`;
+          }
+        })();
+        selectSource(nextSource);
+        setSwitchedServerNotice(`Switched server: ${label}`);
+        setTimeout(() => setSwitchedServerNotice(null), 3000);
+        return;
+      }
+
+      // No more sources — let the error UI show.
+    },
+    [sources, currentSource, selectSource, failedSourceUrls, ENABLE_SOURCE_AUTO_FALLBACK]
+  );
 
   useEffect(() => {
     if (!showAutoNext) return;
@@ -494,6 +542,7 @@ export default function WatchPage() {
                   durationRef.current = dur;
                 }}
                 onLevelsChange={setLevels}
+                onError={handlePlayerError}
               />
             </PlayerErrorBoundary>
             <AutoNextOverlay
@@ -505,6 +554,14 @@ export default function WatchPage() {
               onCancel={handleAutoNextCancel}
             />
           </div>
+
+          {switchedServerNotice && (
+            <div className="kuro-chip-row" style={{ marginTop: 10, gap: 8, alignItems: 'center' }}>
+              <span className="kuro-chip" style={{ background: 'rgba(34,211,238,.15)', color: '#22d3ee' }}>
+                {switchedServerNotice}
+              </span>
+            </div>
+          )}
 
           <section className="watch-controls">
             <div className="watch-controls-row">
