@@ -1,7 +1,7 @@
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
@@ -188,6 +188,7 @@ export default function WatchPage() {
   const { user } = useAuth();
   const autoPlayNext = user?.preferences?.autoPlayNext ?? true;
   const history = useWatchHistory(animeIdNum, epNum);
+  const queryClient = useQueryClient();
 
   const [resumeOpen, setResumeOpen] = useState(false);
   const [resumeHandled, setResumeHandled] = useState(false);
@@ -217,6 +218,7 @@ export default function WatchPage() {
   const lastSaveStartRef = useRef(0);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
+  const prefetchedNextRef = useRef<number | null>(null);
 
   // Reset refs when episode changes so stale time/duration don't leak across sources.
   useEffect(() => {
@@ -354,6 +356,35 @@ export default function WatchPage() {
     },
     [sources, currentSource, selectSource, failedSourceUrls, ENABLE_SOURCE_AUTO_FALLBACK]
   );
+
+  // ---- Next-episode prefetch at ~70% playback ----
+  // Uses the SAME queryKey as the watch query so the result is reused on navigation.
+  // Signed URLs expire quickly (staleTime/gcTime 20s), so prefetch late and once per episode.
+  const checkPrefetch = useCallback(() => {
+    if (!autoPlayNext || nextEpisode == null) return;
+    const t = currentTimeRef.current;
+    const d = durationRef.current;
+    if (t <= 0 || d <= 0) return;
+    if (t / d < 0.7) return;
+    if (prefetchedNextRef.current === nextEpisode) return;
+
+    const nextKey = ['episodeSources', 'anilist', animeIdNum, nextEpisode];
+    queryClient.prefetchQuery({
+      queryKey: nextKey,
+      queryFn: async () => {
+        const { data } = await api.get<{
+          success: boolean;
+          data: StreamSource[];
+        }>(`/api/anime/anilist/${animeIdNum}/episodes/${nextEpisode}/sources`);
+        return data.data ?? [];
+      },
+      staleTime: 20 * 1000,
+      gcTime: 20 * 1000,
+      retry: 1,
+    });
+    prefetchedNextRef.current = nextEpisode;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPlayNext, nextEpisode, animeIdNum, queryClient]);
 
   useEffect(() => {
     if (!showAutoNext) return;
@@ -547,6 +578,7 @@ export default function WatchPage() {
                 onTimeUpdate={(ct, dur) => {
                   currentTimeRef.current = ct;
                   durationRef.current = dur;
+                  checkPrefetch();
                 }}
                 onLevelsChange={setLevels}
                 onError={handlePlayerError}
