@@ -88,9 +88,25 @@ export function useHls(
     const nativeHls = videoElement.canPlayType('application/vnd.apple.mpegurl');
 
     if (isSupported) {
+      const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+      const dataSaver = Boolean(connection?.saveData);
+
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false, // lowLatencyMode causes timing glitches on VOD, not LL streams
+        capLevelToPlayerSize: true,
+        abrEwmaDefaultEstimate: 500000, // ~500kbps default for weak/mid-range networks
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        backBufferLength: 30,
+        startFragPrefetch: true,
+        // Retry settings for flaky mobile networks.
+        fragLoadMaxRetry: 4,
+        fragLoadTimeout: 15_000,
+        fragLoadRetryDelay: 1000,
+        manifestLoadMaxRetry: 3,
+        manifestLoadTimeout: 15_000,
+        manifestLoadRetryDelay: 2000,
       });
       hlsRef.current = hls;
       setHlsInstance(hls);
@@ -125,6 +141,14 @@ export function useHls(
         setLevels(hls.levels || []);
         setCurrentLevel(-1);
         syncTracks();
+        // Data saver: start capped at 480p on slow/metered connections.
+        if (dataSaver && hls.levels.length > 0) {
+          const level480 = hls.levels.findIndex((l) => l.height <= 480);
+          if (level480 >= 0) {
+            hls.currentLevel = level480;
+            setCurrentLevel(level480);
+          }
+        }
       });
 
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, syncTracks);
