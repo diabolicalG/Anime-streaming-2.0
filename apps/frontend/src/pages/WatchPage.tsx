@@ -61,6 +61,7 @@ export default function WatchPage() {
   const setSources = usePlayerStore((s) => s.setSources);
   const setPlaying = usePlayerStore((s) => s.setPlaying);
   const setCurrentTime = usePlayerStore((s) => s.setCurrentTime);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
 
   const [sources, setSourcesState] = useState<StreamSource[]>([]);
   const [levels, setLevels] = useState<{ height: number; bitrate: number }[]>(
@@ -199,6 +200,7 @@ export default function WatchPage() {
   }, [animeIdNum, epNum]);
 
   const lastSavedPositionRef = useRef(0);
+  const lastSaveStartRef = useRef(0);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
 
@@ -207,24 +209,71 @@ export default function WatchPage() {
     currentTimeRef.current = 0;
     durationRef.current = 0;
   }, [animeIdNum, epNum]);
+  // Interval-based save — fires every 15s while playing and logged in.
+  // Reads refs (not store state) so WatchPage does not re-render on every tick.
   useEffect(() => {
-    if (!user) return;
-    const t = currentTimeRef.current;
-    const d = durationRef.current;
-    if (t <= 0 || d <= 0) return;
-    if (Math.abs(t - lastSavedPositionRef.current) < 10) return;
+    if (!isPlaying) return;
 
-    const timer = window.setTimeout(() => {
+    const interval = window.setInterval(() => {
+      const t = currentTimeRef.current;
+      const d = durationRef.current;
+      if (t <= 0 || d <= 0) return;
+      if (Math.abs(t - lastSavedPositionRef.current) < 10) return;
+      if (performance.now() - lastSaveStartRef.current < 10_000) return;
+
       lastSavedPositionRef.current = t;
+      lastSaveStartRef.current = performance.now();
       history.save.mutate({
         position: t,
         completed: t / d >= 0.9,
       });
     }, 15000);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, animeIdNum, epNum, history.save]);
 
+    return () => window.clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, isPlaying, history.save]);
+
+  // Save on visibility change / pagehide / unload using fetch+keepalive so the
+  // request survives navigation away. Auth is cookie-based (withCredentials),
+  // so credentials: 'include' sends the session cookie.
+  const sendBeaconSave = useCallback(
+    (completed: boolean) => {
+      const t = currentTimeRef.current;
+      const d = durationRef.current;
+      if (!user || t <= 0 || d <= 0) return;
+      const body = JSON.stringify({
+        animeId: animeIdNum,
+        episode: epNum,
+        position: t,
+        completed,
+      });
+      void fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/user/history`, {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+    },
+    [user, animeIdNum, epNum]
+  );
+
+  useEffect(() => {
+    const onHide = () => sendBeaconSave(false);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') onHide();
+    });
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') onHide();
+      });
+      window.removeEventListener('pagehide', onHide);
+    };
+  }, [sendBeaconSave]);
+
+  // Unmount save (episode change / navigation): use store mutation while active,
+  // beacon as fallback.
   useEffect(() => {
     return () => {
       const t = currentTimeRef.current;
@@ -234,9 +283,10 @@ export default function WatchPage() {
         position: t,
         completed: t / d >= 0.9,
       });
+      sendBeaconSave(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, history.save]);
+  }, [user, history.save, sendBeaconSave]);
 
   const handleEnded = useCallback(() => {
     if (user && currentTimeRef.current > 0) {
