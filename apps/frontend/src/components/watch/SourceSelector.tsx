@@ -4,6 +4,7 @@ import type { StreamSource } from '../../types/streaming';
 
 interface SourceSelectorProps {
   onRetry?: () => void;
+  mobile?: boolean;
 }
 
 function parseHeight(quality: string): number {
@@ -53,7 +54,7 @@ function role(index: number, total: number): 'Primary' | 'Backup' | 'Fallback' {
   return 'Backup';
 }
 
-export function SourceSelector({ onRetry }: SourceSelectorProps) {
+export function SourceSelector({ onRetry, mobile = false }: SourceSelectorProps) {
   const { sources, currentSource } = usePlayerStore(
     useShallow((state) => ({
       sources: state.sources,
@@ -61,6 +62,36 @@ export function SourceSelector({ onRetry }: SourceSelectorProps) {
     }))
   );
   const selectSource = usePlayerStore((s) => s.selectSource);
+
+  if (mobile) {
+    return (
+      <div className="source-selector-mobile" role="radiogroup" aria-label="Source">
+        {sources.length > 0 ? (
+          sources.map((s, i) => {
+            const isActive = currentSource?.url === s.url;
+            return (
+              <button
+                key={s.url}
+                type="button"
+                role="radio"
+                aria-checked={isActive}
+                className={`source-chip ${isActive ? 'is-active' : ''}`}
+                onClick={() => selectSource(s)}
+              >
+                {sourceLabel(s, i)}
+                <span className="source-chip-quality">{s.quality}</span>
+              </button>
+            );
+          })
+        ) : (
+          <span className="source-selector-empty">No sources available</span>
+        )}
+        <button type="button" className="source-retry-btn" onClick={onRetry}>
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="source-selector">

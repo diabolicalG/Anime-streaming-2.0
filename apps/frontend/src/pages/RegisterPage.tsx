@@ -33,12 +33,16 @@ export default function RegisterPage() {
     <main className="kuro-auth">
       <div className="kuro-auth-art"><div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 40% 20%, rgba(155,108,255,.2), transparent 20rem), linear-gradient(160deg,#0b0c12,#1b1426)' }} /></div>
       <div className="kuro-auth-content">
-        <div className="kuro-form">
+        <div className="kuro-form kuro-panel">
           <Link to="/" className="kuro-brand">KURO</Link>
-          <div className="kuro-eyebrow" style={{ marginTop: 48 }}>ACCOUNT</div>
+          <div className="kuro-eyebrow" style={{ marginTop: 48 }}>CREATE ACCOUNT</div>
           <h1>Create your profile</h1>
           <p>Keep taste, playback, and momentum in one private place.</p>
-          {error ? <div className="kuro-page-note" style={{ marginTop: 18, color: '#ffadb0' }}>{error}</div> : null}
+          {error ? (
+            <div className="kuro-page-note" style={{ marginTop: 18, color: '#ffadb0', background: 'rgba(255,173,176,.08)', borderColor: 'rgba(255,173,176,.25)' }}>
+              {error}
+            </div>
+          ) : null}
           <form className="kuro-form-stack" onSubmit={submit}>
             <label className="kuro-field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" minLength={3} maxLength={30} required /></label>
             <label className="kuro-field"><span>Email address</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required /></label>

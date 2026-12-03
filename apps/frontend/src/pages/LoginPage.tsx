@@ -29,12 +29,16 @@ export default function LoginPage() {
     <main className="kuro-auth">
       <div className="kuro-auth-art"><div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 40%, rgba(155,108,255,.28), transparent 22rem), linear-gradient(135deg,#15111f,#07080c)' }} /></div>
       <div className="kuro-auth-content">
-        <div className="kuro-form">
+        <div className="kuro-form kuro-panel">
           <Link to="/" className="kuro-brand">KURO</Link>
-          <div className="kuro-eyebrow" style={{ marginTop: 48 }}>KURO</div>
+          <div className="kuro-eyebrow" style={{ marginTop: 48 }}>SIGN IN</div>
           <h1>Welcome back</h1>
           <p>Sign in to continue watching, keep your history inspectable, and pick up exactly where you left off.</p>
-          {error ? <div className="kuro-page-note" style={{ marginTop: 18, color: '#ffadb0' }}>{error}</div> : null}
+          {error ? (
+            <div className="kuro-page-note" style={{ marginTop: 18, color: '#ffadb0', background: 'rgba(255,173,176,.08)', borderColor: 'rgba(255,173,176,.25)' }}>
+              {error}
+            </div>
+          ) : null}
           <form className="kuro-form-stack" onSubmit={submit}>
             <label className="kuro-field"><span>Email address</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required /></label>
             <label className="kuro-field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>

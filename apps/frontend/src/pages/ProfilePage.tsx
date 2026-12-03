@@ -12,12 +12,14 @@ export default function ProfilePage() {
 
   return (
     <div className="kuro-container kuro-page">
-      <div className="kuro-eyebrow">OBSIDIAN / 09</div>
-      <h1 className="kuro-page-title">Profile</h1>
-      <p className="kuro-page-copy">Identity, taste, and momentum in one dashboard—useful at a glance, private by default, and never gamified.</p>
+      <div className="kuro-page-head">
+        <div className="kuro-eyebrow">PROFILE</div>
+        <h1 className="kuro-page-title">Profile</h1>
+        <p className="kuro-page-copy">Identity, taste, and momentum in one dashboard—useful at a glance, private by default, and never gamified.</p>
+      </div>
 
       <section className="kuro-section kuro-profile-grid">
-        <div className="kuro-data-panel">
+        <div className="kuro-panel">
           <div className="kuro-toolbar">
             <div>
               <div className="kuro-eyebrow">ACCOUNT</div>
@@ -27,13 +29,13 @@ export default function ProfilePage() {
           <div style={{ padding: 20 }}>
             <p className="kuro-history-meta">Member since {user ? (user?.createdAt ? new Date(user.createdAt).getFullYear() : '—') : '—'} · {user?.email ?? ''}</p>
             <div className="kuro-stat-grid" style={{ marginTop: 18 }}>
-              <div className="kuro-stat"><strong>{history.data?.length ?? 0}</strong><span>episodes watched</span></div>
-              <div className="kuro-stat"><strong>{Math.round(watchTime / 3600)}h</strong><span>watch time</span></div>
-              <div className="kuro-stat"><strong>3</strong><span>taste pillars</span></div>
+              <div className="kuro-stat kuro-stat-premium"><strong>{history.data?.length ?? 0}</strong><span>episodes watched</span></div>
+              <div className="kuro-stat kuro-stat-premium"><strong>{Math.round(watchTime / 3600)}h</strong><span>watch time</span></div>
+              <div className="kuro-stat kuro-stat-premium"><strong>3</strong><span>taste pillars</span></div>
             </div>
           </div>
         </div>
-        <div className="kuro-data-panel">
+        <div className="kuro-panel">
           <div className="kuro-toolbar">
             <div>
               <div className="kuro-eyebrow">YOUR TASTE</div>

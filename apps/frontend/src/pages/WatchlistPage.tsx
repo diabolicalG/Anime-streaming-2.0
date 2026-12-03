@@ -53,21 +53,16 @@ export default function WatchlistPage() {
 
   return (
     <div className="kuro-container kuro-page">
-      <div className="kuro-eyebrow">OBSIDIAN / 08</div>
-      <div className="kuro-section-head">
-        <div>
-          <h1 className="kuro-page-title">Watchlist & Favorites</h1>
-          <p className="kuro-page-copy">
-            Saved titles become a calm, sortable library. Selection tools stay
-            quiet until you need them.
-          </p>
-        </div>
-        <a className="kuro-small-button" href="/browse">
-          Add titles
-        </a>
+      <div className="kuro-page-head">
+        <div className="kuro-eyebrow">MY LIST</div>
+        <h1 className="kuro-page-title">Watchlist & Favorites</h1>
+        <p className="kuro-page-copy">
+          Saved titles become a calm, sortable library. Selection tools stay
+          quiet until you need them.
+        </p>
       </div>
 
-      <section className="kuro-section">
+      <section className="kuro-section kuro-panel">
         <div className="kuro-toolbar">
           <div className="kuro-filter-row">
             {['Recently added', 'A–Z', 'Series'].map((filter, index) => (
@@ -94,15 +89,15 @@ export default function WatchlistPage() {
 
         <div className="kuro-card-grid">
           {entries.map(({ item, anime }) => (
-            <div key={item.animeId} className="relative" style={{ position: 'relative' }}>
+            <div key={item.animeId} style={{ position: 'relative' }}>
               <AnimeCard anime={anime} compact />
               <button
                 type="button"
                 onClick={() => void remove(item.animeId)}
-                className="absolute right-2 top-2 z-10 kuro-icon-button bg-black/70"
+                className="kuro-icon-button"
                 title="Remove from My List"
                 aria-label="Remove from My List"
-                style={{ position: 'absolute', right: 8, top: 8 }}
+                style={{ position: 'absolute', right: 8, top: 8, background: 'rgba(0,0,0,.65)' }}
               >
                 <Trash2 size={15} />
               </button>

@@ -3,7 +3,7 @@ import { Play, Plus, Check } from 'lucide-react';
 import type { AniListMedia } from '../../types/streaming';
 import { api } from '../../services/api';
 
-export function AnimeCard({ anime, compact = false }: { anime: AniListMedia; compact?: boolean }) {
+export function AnimeCard({ anime, compact = false, hero = false }: { anime: AniListMedia; compact?: boolean; hero?: boolean }) {
   const [saved, setSaved] = useState(false);
 
   const addToList = async () => {
@@ -15,17 +15,51 @@ export function AnimeCard({ anime, compact = false }: { anime: AniListMedia; com
     }
   };
 
+  const title = anime.title.english || anime.title.romaji || anime.title.userPreferred;
+
+  if (hero) {
+    return (
+      <article className="kuro-card kuro-card-hero">
+        <a href={'/anime/' + anime.id} className="block">
+          <div className="kuro-card-art">
+            <img src={anime.coverImage?.extraLarge || anime.coverImage?.large || anime.coverImage?.medium} alt={title} loading="eager" />
+            <div className="kuro-card-scrim" />
+            <span className="kuro-card-badge">{anime.format}</span>
+            {anime.averageScore ? <span className="kuro-card-score">★ {(anime.averageScore / 10).toFixed(1)}</span> : null}
+          </div>
+          <div className="kuro-card-body kuro-card-body-hero">
+            <div className="kuro-hero-meta">
+              <span>{anime.status.replace(/_/g, ' ')}</span>
+              <span>•</span>
+              <span>{anime.episodes ?? '—'} eps</span>
+              {anime.season && anime.seasonYear && <span>•</span>}
+              {anime.season && anime.seasonYear && <span>{anime.season} {anime.seasonYear}</span>}
+            </div>
+            <h2>{title}</h2>
+            <p className="kuro-card-body-hero-desc">{anime.description ? anime.description.replace(/<[^>]*>/g, '').slice(0, 200) : 'No description available.'}</p>
+          </div>
+        </a>
+        <div className="kuro-card-actions kuro-card-actions-hero">
+          <a href={'/watch/' + anime.id + '/1'} className="kuro-small-button kuro-small-button-primary"><Play size={14} fill="currentColor" /> Watch Now</a>
+          <button type="button" className="kuro-small-button" onClick={() => void addToList()} aria-pressed={saved}>
+            {saved ? <Check size={14} /> : <Plus size={14} />} {saved ? 'Saved' : 'My List'}
+          </button>
+        </div>
+      </article>
+    );
+  }
+
   return (
     <article className={compact ? 'kuro-card kuro-card-compact' : 'kuro-card'}>
       <a href={'/anime/' + anime.id} className="block">
         <div className="kuro-card-art">
-          <img src={anime.coverImage?.large || anime.coverImage?.medium} alt={anime.title.english || anime.title.romaji || anime.title.userPreferred} loading="lazy" />
+          <img src={anime.coverImage?.large || anime.coverImage?.medium} alt={title} loading="lazy" />
           <div className="kuro-card-scrim" />
           <span className="kuro-card-badge">{anime.format}</span>
           {anime.averageScore ? <span className="kuro-card-score">★ {(anime.averageScore / 10).toFixed(1)}</span> : null}
         </div>
         <div className="kuro-card-body">
-          <h3>{anime.title.english || anime.title.romaji || anime.title.userPreferred}</h3>
+          <h3>{title}</h3>
           <p>{anime.episodes ?? '—'} episodes · {anime.status.replace(/_/g, ' ')}</p>
         </div>
       </a>
@@ -38,22 +72,5 @@ export function AnimeCard({ anime, compact = false }: { anime: AniListMedia; com
         </div>
       )}
     </article>
-  );
-}
-
-export function AnimeRail({ title, items, eyebrow }: { title: string; items: AniListMedia[]; eyebrow?: string }) {
-  return (
-    <section className="kuro-section">
-      <div className="kuro-section-head">
-        <div>
-          {eyebrow ? <div className="kuro-eyebrow">{eyebrow}</div> : null}
-          <h2>{title}</h2>
-        </div>
-        <a className="kuro-text-link" href="/browse">View all</a>
-      </div>
-      <div className="kuro-card-grid">
-        {items.map((anime) => <AnimeCard key={anime.id} anime={anime} compact />)}
-      </div>
-    </section>
   );
 }

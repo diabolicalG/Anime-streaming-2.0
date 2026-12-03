@@ -12,6 +12,9 @@ import {
   BookmarkCheck,
   CheckCircle2,
   Info,
+  Plus,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
@@ -27,7 +30,7 @@ import { SourceSelector } from '../components/watch/SourceSelector';
 import { SubtitleMenu } from '../components/watch/SubtitleMenu';
 import { ResumePrompt } from '../components/watch/ResumePrompt';
 import { AutoNextOverlay } from '../components/watch/AutoNextOverlay';
-import { AnimeRail } from '../components/ui/AnimeCard';
+import { AnimeRail } from '../components/ui/AnimeRail';
 import { PlayerErrorBoundary } from '../components/player/PlayerErrorBoundary';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useIsCompact } from '../hooks/useIsCompact';
@@ -41,14 +44,30 @@ const VideoPlayer = lazy(() =>
 
 const CHUNK_SIZE = 100;
 
-// When true, an unrecoverable hls.js error auto-falls back to the next source
-// in sources[] via selectSource before showing the error UI. Flip to false to
-// disable server-switching entirely.
 const ENABLE_SOURCE_AUTO_FALLBACK = true;
 
 function cleanDescription(s: string | null | undefined): string {
   if (!s) return '';
   return s.replace(/<br\s*\/?>/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function clampDescription(s: string, maxLines = 3): string {
+  const words = s.split(' ');
+  let result = '';
+  let lineCount = 0;
+  for (const word of words) {
+    const test = result + (result ? ' ' : '') + word;
+    if (test.length > 120) {
+      lineCount++;
+      if (lineCount >= maxLines) {
+        return result + '…';
+      }
+      result += '\n' + word;
+    } else {
+      result = test;
+    }
+  }
+  return result;
 }
 
 export default function WatchPage() {
@@ -70,28 +89,31 @@ export default function WatchPage() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
 
   const [sources, setSourcesState] = useState<StreamSource[]>([]);
-  const [levels, setLevels] = useState<{ height: number; bitrate: number }[]>(
-    []
-  );
+  const [levels, setLevels] = useState<{ height: number; bitrate: number }[]>([]);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [jumpValue, setJumpValue] = useState('');
   const [chunkIndex, setChunkIndex] = useState(0);
-  const [savingList, setSavingList] = useState<'idle' | 'saving' | 'saved'>(
-    'idle'
+  const [savingList, setSavingList] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [failedSourceUrls, setFailedSourceUrls] = useState<Set<string>>(new Set());
+  const [switchedServerNotice, setSwitchedServerNotice] = useState<string | null>(null);
+  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+  const [episodesSheetOpen, setEpisodesSheetOpen] = useState(false);
+  const [subDubOpen, setSubDubOpen] = useState(false);
+
+  // Audio tracks from player store (populated from HLS manifest)
+  const { audioTracks, audioTrack } = usePlayerStore(
+    useShallow((state) => ({
+      audioTracks: state.audioTracks,
+      audioTrack: state.audioTrack,
+    }))
   );
-  const [failedSourceUrls, setFailedSourceUrls] = useState<Set<string>>(
-    new Set()
-  );
-  const [switchedServerNotice, setSwitchedServerNotice] = useState<string | null>(
-    null
-  );
+  const setAudioTrack = usePlayerStore((s) => s.setAudioTrack);
 
   const { reactions, setReaction } = useEpisodeReactions(animeIdNum, epNum);
   const mine = reactions.data?.mine ?? null;
 
   const isCompact = useIsCompact();
-  const [isEpisodesOpen, setIsEpisodesOpen] = useState(false);
 
   const anime = useAnimeDetail(animeIdNum);
   const epCount = anime.data?.episodes ?? null;
@@ -220,13 +242,11 @@ export default function WatchPage() {
   const durationRef = useRef(0);
   const prefetchedNextRef = useRef<number | null>(null);
 
-  // Reset refs when episode changes so stale time/duration don't leak across sources.
   useEffect(() => {
     currentTimeRef.current = 0;
     durationRef.current = 0;
   }, [animeIdNum, epNum]);
-  // Interval-based save — fires every 15s while playing and logged in.
-  // Reads refs (not store state) so WatchPage does not re-render on every tick.
+
   useEffect(() => {
     if (!isPlaying) return;
 
@@ -246,12 +266,8 @@ export default function WatchPage() {
     }, 15000);
 
     return () => window.clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, isPlaying, history.save]);
 
-  // Save on visibility change / pagehide / unload using fetch+keepalive so the
-  // request survives navigation away. Auth is cookie-based (withCredentials),
-  // so credentials: 'include' sends the session cookie.
   const sendBeaconSave = useCallback(
     (completed: boolean) => {
       const t = currentTimeRef.current;
@@ -288,8 +304,6 @@ export default function WatchPage() {
     };
   }, [sendBeaconSave]);
 
-  // Unmount save (episode change / navigation): use store mutation while active,
-  // beacon as fallback.
   useEffect(() => {
     return () => {
       const t = currentTimeRef.current;
@@ -301,7 +315,6 @@ export default function WatchPage() {
       });
       sendBeaconSave(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, history.save, sendBeaconSave]);
 
   const handleEnded = useCallback(() => {
@@ -332,7 +345,6 @@ export default function WatchPage() {
         setFailedSourceUrls((prev) => new Set([...prev, currentUrl]));
       }
 
-      // Find next unfailed source in the existing sources array.
       const nextIdx = sources.findIndex(
         (s) => !failedSourceUrls.has(s.url) && s.url !== currentUrl
       );
@@ -351,15 +363,10 @@ export default function WatchPage() {
         setTimeout(() => setSwitchedServerNotice(null), 3000);
         return;
       }
-
-      // No more sources — let the error UI show.
     },
     [sources, currentSource, selectSource, failedSourceUrls, ENABLE_SOURCE_AUTO_FALLBACK]
   );
 
-  // ---- Next-episode prefetch at ~70% playback ----
-  // Uses the SAME queryKey as the watch query so the result is reused on navigation.
-  // Signed URLs expire quickly (staleTime/gcTime 20s), so prefetch late and once per episode.
   const checkPrefetch = useCallback(() => {
     if (!autoPlayNext || nextEpisode == null) return;
     const t = currentTimeRef.current;
@@ -383,7 +390,6 @@ export default function WatchPage() {
       retry: 1,
     });
     prefetchedNextRef.current = nextEpisode;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlayNext, nextEpisode, animeIdNum, queryClient]);
 
   useEffect(() => {
@@ -418,7 +424,6 @@ export default function WatchPage() {
     };
   }, [resumeOpen]);
 
-  // ---- Episode list (for the jump panel + horizontal strip) ----
   const { data: mapping } = useProviderMapping(animeIdNum);
   const providerId = mapping?.providerId ?? null;
   const { data: animeInfo } = useAnimeInfo(providerId);
@@ -457,7 +462,6 @@ export default function WatchPage() {
     }
   };
 
-  // ---- Watchlist ----
   const addToWatchlist = async () => {
     if (!user) {
       navigate(`/login?from=${encodeURIComponent(`/watch/${anilistId}/${epNum}`)}`);
@@ -481,7 +485,6 @@ export default function WatchPage() {
     });
   };
 
-  // ---- Franchise + recommendations ----
   const franchise: AniListMedia[] = useMemo(() => {
     const edges = anime.data?.relations?.edges ?? [];
     return edges
@@ -503,7 +506,6 @@ export default function WatchPage() {
 
   const isCompleted = history.history.data?.completed === true;
 
-  // ---- Loading ----
   if (isLoading) {
     return (
       <div className="kuro-container kuro-page" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
@@ -515,7 +517,6 @@ export default function WatchPage() {
     );
   }
 
-  // ---- Error / empty ----
   if (error || sources.length === 0) {
     return (
       <div className="kuro-container kuro-page" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
@@ -549,343 +550,560 @@ export default function WatchPage() {
 
   return (
     <div className={`kuro-watch-shell ${isCompact ? 'kuro-watch-shell-compact' : ''}`}>
-      <div className={`kuro-watch-grid ${isCompact ? 'kuro-watch-grid-compact' : ''}`}>
-        {/* ---- Main column ---- */}
-        <div>
-          <div className={`kuro-player-frame ${isCompact ? 'kuro-player-frame-compact' : ''}`}>
-            <PlayerErrorBoundary onReset={() => void refetch()}>
-              <Suspense
-                fallback={
-                  <div className="kuro-player-frame-skeleton">
-                    <div className="skeleton" style={{ width: '100%', height: '56%', margin: 'auto' }} />
-                  </div>
-                }
-              >
-                <VideoPlayer
-                source={currentSource}
-                onSourceExpired={() => void refetch()}
-                initialTime={initialTimeForEpisode}
-                preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
-                onEnded={handleEnded}
-                onPause={() => {
-                  if (user && currentTimeRef.current > 0) {
-                    history.save.mutate({
-                      position: currentTimeRef.current,
-                      completed: durationRef.current > 0 && currentTimeRef.current / durationRef.current >= 0.9,
-                    });
+      {isCompact ? (
+        <>
+          {/* Mobile: single column, player first */}
+          <main className="kuro-watch-main">
+            {/* Player frame - full width 16:9 */}
+            <div className="kuro-player-frame kuro-player-frame-mobile">
+              <PlayerErrorBoundary onReset={() => void refetch()}>
+                <Suspense
+                  fallback={
+                    <div className="kuro-player-frame-skeleton">
+                      <div className="skeleton" style={{ width: '100%', height: '56%', margin: 'auto' }} />
+                    </div>
                   }
-                }}
-                onTimeUpdate={(ct, dur) => {
-                  currentTimeRef.current = ct;
-                  durationRef.current = dur;
-                  checkPrefetch();
-                }}
-                onLevelsChange={setLevels}
-                onError={handlePlayerError}
+                >
+                  <VideoPlayer
+                    source={currentSource}
+                    onSourceExpired={() => void refetch()}
+                    initialTime={initialTimeForEpisode}
+                    preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
+                    onEnded={handleEnded}
+                    onPause={() => {
+                      if (user && currentTimeRef.current > 0) {
+                        history.save.mutate({
+                          position: currentTimeRef.current,
+                          completed: durationRef.current > 0 && currentTimeRef.current / durationRef.current >= 0.9,
+                        });
+                      }
+                    }}
+                    onTimeUpdate={(ct, dur) => {
+                      currentTimeRef.current = ct;
+                      durationRef.current = dur;
+                      checkPrefetch();
+                    }}
+                    onLevelsChange={setLevels}
+                    onError={handlePlayerError}
+                  />
+                </Suspense>
+              </PlayerErrorBoundary>
+              <AutoNextOverlay
+                visible={showAutoNext && nextEpisode != null}
+                secondsRemaining={secondsRemaining}
+                nextEpisodeTitle={nextEpisodeTitle}
+                nextEpisodeNumber={nextEpisode}
+                onPlayNow={handleAutoNextPlayNow}
+                onCancel={handleAutoNextCancel}
               />
-              </Suspense>
-            </PlayerErrorBoundary>
-            <AutoNextOverlay
-              visible={showAutoNext && nextEpisode != null}
-              secondsRemaining={secondsRemaining}
-              nextEpisodeTitle={nextEpisodeTitle}
-              nextEpisodeNumber={nextEpisode}
-              onPlayNow={handleAutoNextPlayNow}
-              onCancel={handleAutoNextCancel}
-            />
-          </div>
-
-          {switchedServerNotice && (
-            <div className="kuro-chip-row" style={{ marginTop: 10, gap: 8, alignItems: 'center' }}>
-              <span className="kuro-chip" style={{ background: 'rgba(34,211,238,.15)', color: '#22d3ee' }}>
-                {switchedServerNotice}
-              </span>
-            </div>
-          )}
-
-          <section className="watch-controls">
-            <div className="watch-controls-row">
-              <QualitySelector availableLevels={levels} />
-              <SubtitleMenu />
-            </div>
-          </section>
-
-          <section className="kuro-section" style={{ marginTop: 20 }}>
-            <div className="kuro-page-head">
-              <div className="kuro-eyebrow">NOW PLAYING</div>
-              <h1 className="kuro-page-title">
-                {title} <span style={{ fontWeight: 400, fontSize: 14, color: 'var(--kuro-muted)' }}>· Episode {epNum}</span>
-              </h1>
             </div>
 
-            {/* ---- Action row ---- */}
-            <div className="kuro-watch-actions">
-              <div className="kuro-watch-action-group">
+            {/* Switched server notice */}
+            {switchedServerNotice && (
+              <div className="kuro-chip-row" style={{ marginTop: 10, gap: 8, alignItems: 'center' }}>
+                <span className="kuro-chip" style={{ background: 'rgba(34,211,238,.15)', color: '#22d3ee' }}>
+                  {switchedServerNotice}
+                </span>
+              </div>
+            )}
+
+            {/* Compact control row - horizontal scroll */}
+            <section className="kuro-watch-controls-row">
+              <div className="kuro-watch-controls-inner">
                 <button
                   type="button"
-                  className={mine === 'LIKE' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
-                  onClick={() => setReaction.mutate(mine === 'LIKE' ? null : 'LIKE')}
-                  title="Like"
+                  className={savingList !== 'idle' ? 'kuro-watch-control-pill is-active' : 'kuro-watch-control-pill'}
+                  onClick={() => void addToWatchlist()}
+                  disabled={savingList === 'saving'}
                 >
-                  <ThumbsUp size={14} /> {reactions.data?.likes ?? 0}
+                  <Plus size={14} /> {savingList === 'saved' ? 'In watchlist' : 'Add Bookmark'}
                 </button>
+                <Link
+                  to={prevEpisode != null ? `/watch/${anilistId}/${prevEpisode}` : '#'}
+                  className="kuro-watch-control-pill"
+                  aria-disabled={prevEpisode == null}
+                  onClick={(e) => prevEpisode == null && e.preventDefault()}
+                >
+                  <ChevronLeft size={14} /> Prev
+                </Link>
+                <Link
+                  to={nextEpisode != null ? `/watch/${anilistId}/${nextEpisode}` : '#'}
+                  className="kuro-watch-control-pill kuro-watch-control-pill-primary"
+                  aria-disabled={nextEpisode == null}
+                  onClick={(e) => nextEpisode == null && e.preventDefault()}
+                >
+                  Next <ChevronRight size={14} />
+                </Link>
+              </div>
+            </section>
+
+            {/* Next episode line */}
+            {nextEpisode != null && (
+              <div className="kuro-next-episode-line">
+                <span className="kuro-next-episode-label">Next episode</span>
+                <Link to={`/watch/${anilistId}/${nextEpisode}`} className="kuro-next-episode-link">
+                  {nextEpisodeTitle ? `EP ${nextEpisode} · ${nextEpisodeTitle}` : `Episode ${nextEpisode}`}
+                </Link>
+              </div>
+            )}
+
+            {/* Source / Quality / Subtitle / Sub-Dub compact rows */}
+            <section className="kuro-watch-selectors">
+              <div className="kuro-selector-row">
+                <SourceSelectorMobile
+                  sources={sources}
+                  currentSource={currentSource}
+                  onSelect={selectSource}
+                  onRetry={() => void refetch()}
+                  failedSourceUrls={failedSourceUrls}
+                />
+              </div>
+              <div className="kuro-selector-row">
+                <QualitySelector availableLevels={levels} />
+              </div>
+              <div className="kuro-selector-row">
+                <SubtitleMenuMobile />
+              </div>
+              <div className="kuro-selector-row">
                 <button
                   type="button"
-                  className={mine === 'DISLIKE' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
-                  onClick={() => setReaction.mutate(mine === 'DISLIKE' ? null : 'DISLIKE')}
-                  title="Dislike"
+                  className={`kuro-watch-control-pill ${subDubOpen ? 'is-active' : ''}`}
+                  onClick={() => setSubDubOpen((v) => !v)}
+                  aria-expanded={subDubOpen}
                 >
-                  <ThumbsDown size={14} /> {reactions.data?.dislikes ?? 0}
+                  Audio <ChevronDown size={12} />
                 </button>
               </div>
+            </section>
 
-              <button
-                type="button"
-                className={sourcesOpen ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
-                onClick={() => setSourcesOpen((v) => !v)}
-              >
-                <ServerIcon size={14} /> Server
-              </button>
+            {/* Audio track bottom sheet */}
+            {subDubOpen && (
+              <div className="kuro-subdub-sheet" onClick={() => setSubDubOpen(false)}>
+                <div className="kuro-subdub-sheet__panel" onClick={(e) => e.stopPropagation()}>
+                  <button type="button" className="kuro-subdub-sheet__close" onClick={() => setSubDubOpen(false)}>
+                    <X size={20} />
+                  </button>
+                  <h3>Audio</h3>
+                  <div className="kuro-subdub-sheet__list">
+                    {audioTracks.length > 0 ? (
+                      audioTracks.map((track, index) => (
+                        <button
+                          key={`${index}-${track.lang}-${track.name}`}
+                          type="button"
+                          className={audioTrack === index ? 'kuro-subdub-sheet__item is-active' : 'kuro-subdub-sheet__item'}
+                          onClick={() => { setAudioTrack(index); setSubDubOpen(false); }}
+                        >
+                          {track.label ?? track.name ?? track.lang ?? `Audio ${index + 1}`}
+                        </button>
+                      ))
+                    ) : (
+                      <button type="button" className="kuro-subdub-sheet__item" disabled>
+                        No audio tracks available
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
-              <button
-                type="button"
-                className="kuro-watch-action"
-                title="Sub/Dub — not yet split by language in this build"
-              >
-                SUB <span style={{ opacity: 0.4 }}>/ DUB</span>
-              </button>
+            {/* Anime info block */}
+            <section className="kuro-watch-info">
+              <div className="kuro-watch-info-inner">
+                <div className="kuro-watch-info-poster">
+                  {coverImg && <img src={coverImg} alt={title} loading="lazy" />}
+                </div>
+                <div className="kuro-watch-info-content">
+                  <h1 className="kuro-watch-info-title">{title}</h1>
+                  <div className="kuro-watch-info-badges">
+                    {anime.data?.format && <span className="kuro-chip">{anime.data.format}</span>}
+                    {anime.data?.status && <span className="kuro-chip">{anime.data.status.replace(/_/g, ' ')}</span>}
+                    {anime.data?.episodes && <span className="kuro-chip">{anime.data.episodes} eps</span>}
+                    {anime.data?.averageScore && (
+                      <span className="kuro-chip" style={{ color: '#e9ddff' }}>★ {(anime.data.averageScore / 10).toFixed(1)}</span>
+                    )}
+                    {anime.data?.duration && <span className="kuro-chip">{anime.data.duration} min</span>}
+                  </div>
+                  <p
+                    className={`kuro-watch-info-synopsis ${synopsisExpanded ? 'expanded' : ''}`}
+                    style={{ maxHeight: synopsisExpanded ? 'none' : '4.5em', overflow: 'hidden' }}
+                  >
+                    {anime.data?.description ? clampDescription(cleanDescription(anime.data.description)) : 'No description available.'}
+                  </p>
+                  {anime.data?.description && (
+                    <button
+                      type="button"
+                      className="kuro-watch-info-readmore"
+                      onClick={() => setSynopsisExpanded((v) => !v)}
+                    >
+                      {synopsisExpanded ? 'Read less' : 'Read more'}
+                    </button>
+                  )}
+                  <div className="kuro-watch-info-facts">
+                    {anime.data?.season && <span><strong>Season:</strong> {anime.data.season} {anime.data.seasonYear}</span>}
+                    {anime.data?.studios?.nodes?.[0] && <span><strong>Studio:</strong> {anime.data.studios.nodes[0].name}</span>}
+                    {anime.data?.source && <span><strong>Source:</strong> {anime.data.source}</span>}
+                  </div>
+                </div>
+              </div>
+            </section>
 
-              <button
-                type="button"
-                className={savingList !== 'idle' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
-                onClick={() => void addToWatchlist()}
-                disabled={savingList === 'saving'}
-              >
-                {savingList === 'saved' ? <BookmarkCheck size={14} /> : <Bookmark size={14} />}
-                {savingList === 'saved' ? 'In your watchlist' : 'Watchlist'}
-              </button>
+            {/* Episodes grid */}
+            <section className="kuro-watch-episodes">
+              <div className="kuro-watch-episodes-head">
+                <h2>Episodes</h2>
+                <div className="kuro-watch-episodes-controls">
+                  {chunks.length > 1 && (
+                    <select
+                      value={chunkIndex}
+                      onChange={(e) => setChunkIndex(Number(e.target.value))}
+                      className="kuro-watch-chunk-select"
+                    >
+                      {chunks.map((c, i) => (
+                        <option key={i} value={i}>
+                          {String(c.start).padStart(3, '0')}-{String(c.end).padStart(3, '0')}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="number"
+                    placeholder="Find"
+                    value={jumpValue}
+                    onChange={(e) => setJumpValue(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleJumpGo()}
+                    className="kuro-watch-find-input"
+                  />
+                </div>
+              </div>
+              <div className="kuro-watch-episodes-grid">
+                {visibleEpisodes.map((n) => {
+                  const watched = n < epNum || (n === epNum && isCompleted);
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      className={`kuro-watch-episode-card ${n === epNum ? 'is-current' : ''} ${watched ? 'is-watched' : ''}`}
+                      onClick={() => navigate(`/watch/${anilistId}/${n}`)}
+                    >
+                      <span className="kuro-watch-episode-number">EP {n}</span>
+                      {watched && <span className="kuro-watch-episode-watched">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
 
-              {user && (
-                <button
-                  type="button"
-                  className={isCompleted ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
-                  onClick={toggleCompleted}
-                >
-                  <CheckCircle2 size={14} /> {isCompleted ? 'Completed' : 'Mark completed'}
-                </button>
+            {/* Recommendations */}
+            {recommendations.length > 0 && (
+              <AnimeRail title="More Like This" items={recommendations} eyebrow="RECOMMENDED" />
+            )}
+          </main>
+        </>
+      ) : (
+        <>
+          {/* Desktop: two-column layout (existing) */}
+          <div className="kuro-watch-grid">
+            {/* Main column */}
+            <div>
+              <div className="kuro-player-frame">
+                <PlayerErrorBoundary onReset={() => void refetch()}>
+                  <Suspense
+                    fallback={
+                      <div className="kuro-player-frame-skeleton">
+                        <div className="skeleton" style={{ width: '100%', height: '56%', margin: 'auto' }} />
+                      </div>
+                    }
+                  >
+                    <VideoPlayer
+                      source={currentSource}
+                      onSourceExpired={() => void refetch()}
+                      initialTime={initialTimeForEpisode}
+                      preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
+                      onEnded={handleEnded}
+                      onPause={() => {
+                        if (user && currentTimeRef.current > 0) {
+                          history.save.mutate({
+                            position: currentTimeRef.current,
+                            completed: durationRef.current > 0 && currentTimeRef.current / durationRef.current >= 0.9,
+                          });
+                        }
+                      }}
+                      onTimeUpdate={(ct, dur) => {
+                        currentTimeRef.current = ct;
+                        durationRef.current = dur;
+                        checkPrefetch();
+                      }}
+                      onLevelsChange={setLevels}
+                      onError={handlePlayerError}
+                    />
+                  </Suspense>
+                </PlayerErrorBoundary>
+                <AutoNextOverlay
+                  visible={showAutoNext && nextEpisode != null}
+                  secondsRemaining={secondsRemaining}
+                  nextEpisodeTitle={nextEpisodeTitle}
+                  nextEpisodeNumber={nextEpisode}
+                  onPlayNow={handleAutoNextPlayNow}
+                  onCancel={handleAutoNextCancel}
+                />
+              </div>
+
+              {switchedServerNotice && (
+                <div className="kuro-chip-row" style={{ marginTop: 10, gap: 8, alignItems: 'center' }}>
+                  <span className="kuro-chip" style={{ background: 'rgba(34,211,238,.15)', color: '#22d3ee' }}>
+                    {switchedServerNotice}
+                  </span>
+                </div>
               )}
 
-              <button
-                type="button"
-                className={detailsOpen ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
-                onClick={() => setDetailsOpen((v) => !v)}
-              >
-                <Info size={14} /> Details
-              </button>
+              <section className="watch-controls">
+                <div className="watch-controls-row">
+                  <QualitySelector availableLevels={levels} />
+                  <SubtitleMenu />
+                </div>
+              </section>
+
+              <section className="kuro-section" style={{ marginTop: 20 }}>
+                <div className="kuro-page-head">
+                  <div className="kuro-eyebrow">NOW PLAYING</div>
+                  <h1 className="kuro-page-title">
+                    {title} <span style={{ fontWeight: 400, fontSize: 14, color: 'var(--kuro-muted)' }}>· Episode {epNum}</span>
+                  </h1>
+                </div>
+
+                <div className="kuro-watch-actions">
+                  <div className="kuro-watch-action-group">
+                    <button
+                      type="button"
+                      className={mine === 'LIKE' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                      onClick={() => setReaction.mutate(mine === 'LIKE' ? null : 'LIKE')}
+                      title="Like"
+                    >
+                      <ThumbsUp size={14} /> {reactions.data?.likes ?? 0}
+                    </button>
+                    <button
+                      type="button"
+                      className={mine === 'DISLIKE' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                      onClick={() => setReaction.mutate(mine === 'DISLIKE' ? null : 'DISLIKE')}
+                      title="Dislike"
+                    >
+                      <ThumbsDown size={14} /> {reactions.data?.dislikes ?? 0}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={sourcesOpen ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                    onClick={() => setSourcesOpen((v) => !v)}
+                  >
+                    <ServerIcon size={14} /> Server
+                  </button>
+
+                  <button
+                    type="button"
+                    className="kuro-watch-action"
+                    title="Sub/Dub — not yet split by language in this build"
+                  >
+                    SUB <span style={{ opacity: 0.4 }}>/ DUB</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={savingList !== 'idle' ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                    onClick={() => void addToWatchlist()}
+                    disabled={savingList === 'saving'}
+                  >
+                    {savingList === 'saved' ? <BookmarkCheck size={14} /> : <Bookmark size={14} />}
+                    {savingList === 'saved' ? 'In your watchlist' : 'Watchlist'}
+                  </button>
+
+                  {user && (
+                    <button
+                      type="button"
+                      className={isCompleted ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                      onClick={toggleCompleted}
+                    >
+                      <CheckCircle2 size={14} /> {isCompleted ? 'Completed' : 'Mark completed'}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className={detailsOpen ? 'kuro-watch-action is-active' : 'kuro-watch-action'}
+                    onClick={() => setDetailsOpen((v) => !v)}
+                  >
+                    <Info size={14} /> Details
+                  </button>
+                </div>
+
+                {sourcesOpen && (
+                  <div className="watch-sources-details" style={{ marginTop: 8 }}>
+                    <SourceSelector onRetry={() => refetch()} />
+                  </div>
+                )}
+
+                {anime.data?.description && (
+                  <p className="kuro-page-copy" style={{ marginTop: 10, fontSize: 13 }}>
+                    {cleanDescription(anime.data.description)}
+                  </p>
+                )}
+
+                {detailsOpen && anime.data && (
+                  <div className="kuro-chip-row">
+                    <span className="kuro-chip">{anime.data.format}</span>
+                    <span className="kuro-chip">{anime.data.status.replace(/_/g, ' ')}</span>
+                    {anime.data.season && (
+                      <span className="kuro-chip">{anime.data.season} {anime.data.seasonYear}</span>
+                    )}
+                    {anime.data.studios?.nodes?.[0] && (
+                      <span className="kuro-chip">{anime.data.studios.nodes[0].name}</span>
+                    )}
+                    {anime.data.averageScore ? (
+                      <span className="kuro-chip">★ {(anime.data.averageScore / 10).toFixed(1)}</span>
+                    ) : null}
+                  </div>
+                )}
+              </section>
+
+              {/* Jump to episode */}
+              <div className="kuro-jump-panel">
+                <div className="kuro-jump-panel-head">
+                  <h3>Jump to Episode</h3>
+                  <div className="kuro-jump-panel-find">
+                    {chunks.length > 1 && (
+                      <select
+                        value={chunkIndex}
+                        onChange={(e) => setChunkIndex(Number(e.target.value))}
+                      >
+                        {chunks.map((c, i) => (
+                          <option key={i} value={i}>
+                            {String(c.start).padStart(3, '0')}-{String(c.end).padStart(3, '0')}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <input
+                      type="number"
+                      placeholder="Find number"
+                      value={jumpValue}
+                      onChange={(e) => setJumpValue(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleJumpGo()}
+                    />
+                    <button type="button" onClick={handleJumpGo}>
+                      Go
+                    </button>
+                  </div>
+                </div>
+                <div className="kuro-jump-grid">
+                  {visibleEpisodes.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={n === epNum ? 'kuro-jump-cell is-current' : 'kuro-jump-cell'}
+                      onClick={() => navigate(`/watch/${anilistId}/${n}`)}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Horizontal episode strip */}
+              <section className="kuro-section">
+                <div className="kuro-section-head">
+                  <div>
+                    <div className="kuro-eyebrow">EPISODES</div>
+                    <h2>{fallbackTotal} total</h2>
+                  </div>
+                </div>
+                <div className="kuro-episode-strip-track">
+                  {visibleEpisodes.map((n) => {
+                    const isWatched = n === epNum && isCompleted;
+                    const cls =
+                      n === epNum
+                        ? 'kuro-episode-strip-card is-current' +
+                          (isWatched ? ' is-watched' : '')
+                        : 'kuro-episode-strip-card';
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        className={cls}
+                        onClick={() => navigate(`/watch/${anilistId}/${n}`)}
+                      >
+                        <div className="kuro-episode-strip-thumb">
+                          {coverImg && (
+                            <img
+                              src={coverImg}
+                              alt={`Episode ${n}`}
+                              loading="lazy"
+                            />
+                          )}
+                          <div className="kuro-card-scrim" />
+                          <span className="kuro-episode-strip-badge">EP {n}</span>
+                          <div className="kuro-episode-strip-play">▶</div>
+                        </div>
+                        <div className="kuro-episode-strip-label">Episode {n}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {franchise.length > 0 && (
+                <AnimeRail title="Related" items={franchise} eyebrow="FRANCHISE" />
+              )}
+
+              {recommendations.length > 0 && (
+                <AnimeRail title="More Like This" items={recommendations} eyebrow="RECOMMENDED" />
+              )}
             </div>
 
-            {sourcesOpen && (
-              <div className="watch-sources-details" style={{ marginTop: 8 }}>
-                <SourceSelector onRetry={() => refetch()} />
+            {/* Sidebar: Now Playing (desktop only) */}
+            <aside className="kuro-nowplaying">
+              <div className="kuro-nowplaying-label">Now Playing</div>
+              <div className="kuro-nowplaying-ep">
+                {epNum}
+                <span>of {fallbackTotal}</span>
               </div>
-            )}
-
-            {anime.data?.description && (
-              <p className="kuro-page-copy" style={{ marginTop: 10, fontSize: 13 }}>
-                {cleanDescription(anime.data.description)}
-              </p>
-            )}
-
-            {detailsOpen && anime.data && (
-              <div className="kuro-chip-row">
-                <span className="kuro-chip">{anime.data.format}</span>
-                <span className="kuro-chip">{anime.data.status.replace(/_/g, ' ')}</span>
-                {anime.data.season && (
-                  <span className="kuro-chip">{anime.data.season} {anime.data.seasonYear}</span>
-                )}
-                {anime.data.studios?.nodes?.[0] && (
-                  <span className="kuro-chip">{anime.data.studios.nodes[0].name}</span>
-                )}
-                {anime.data.averageScore ? (
-                  <span className="kuro-chip">★ {(anime.data.averageScore / 10).toFixed(1)}</span>
-                ) : null}
+              <div className="kuro-nowplaying-nav">
+                <Link
+                  to={prevEpisode != null ? `/watch/${anilistId}/${prevEpisode}` : '#'}
+                  className="kuro-button"
+                  aria-disabled={prevEpisode == null}
+                  onClick={(e) => prevEpisode == null && e.preventDefault()}
+                >
+                  <ChevronLeft size={15} /> Prev EP
+                </Link>
+                <Link
+                  to={nextEpisode != null ? `/watch/${anilistId}/${nextEpisode}` : '#'}
+                  className="kuro-button kuro-button-primary"
+                  aria-disabled={nextEpisode == null}
+                  onClick={(e) => nextEpisode == null && e.preventDefault()}
+                >
+                  Next EP <ChevronRight size={15} />
+                </Link>
               </div>
-            )}
-          </section>
-
-          {/* ---- Jump to episode ---- */}
-          <div className="kuro-jump-panel">
-            <div className="kuro-jump-panel-head">
-              <h3>Jump to Episode</h3>
-              <div className="kuro-jump-panel-find">
-                {chunks.length > 1 && (
-                  <select
-                    value={chunkIndex}
-                    onChange={(e) => setChunkIndex(Number(e.target.value))}
-                  >
-                    {chunks.map((c, i) => (
-                      <option key={i} value={i}>
-                        {String(c.start).padStart(3, '0')}-{String(c.end).padStart(3, '0')}
-                      </option>
-                    ))}
-                  </select>
-                )}
+              <div className="kuro-nowplaying-jump">
                 <input
                   type="number"
-                  placeholder="Find number"
+                  placeholder={String(epNum)}
                   value={jumpValue}
                   onChange={(e) => setJumpValue(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleJumpGo()}
                 />
                 <button type="button" onClick={handleJumpGo}>
-                  Go
+                  GO
                 </button>
               </div>
-            </div>
-            <div className="kuro-jump-grid">
-              {visibleEpisodes.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  className={n === epNum ? 'kuro-jump-cell is-current' : 'kuro-jump-cell'}
-                  onClick={() => navigate(`/watch/${anilistId}/${n}`)}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
+            </aside>
           </div>
+        </>
+      )}
 
-          {/* ---- Horizontal episode strip ---- */}
-          <section className="kuro-section">
-            <div className="kuro-section-head">
-              <div>
-                <div className="kuro-eyebrow">EPISODES</div>
-                <h2>{fallbackTotal} total</h2>
-              </div>
-            </div>
-            <div className="kuro-episode-strip-track">
-              {visibleEpisodes.map((n) => {
-                const isWatched = n === epNum && isCompleted;
-                const cls =
-                  n === epNum
-                    ? 'kuro-episode-strip-card is-current' +
-                      (isWatched ? ' is-watched' : '')
-                    : 'kuro-episode-strip-card';
-                return (
-                  <button
-                    key={n}
-                    type="button"
-                    className={cls}
-                    onClick={() => navigate(`/watch/${anilistId}/${n}`)}
-                  >
-                    <div className="kuro-episode-strip-thumb">
-                      {coverImg && (
-                        <img
-                          src={coverImg}
-                          alt={`Episode ${n}`}
-                          loading="lazy"
-                        />
-                      )}
-                      <div className="kuro-card-scrim" />
-                      <span className="kuro-episode-strip-badge">EP {n}</span>
-                      <div className="kuro-episode-strip-play">▶</div>
-                    </div>
-                    <div className="kuro-episode-strip-label">Episode {n}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {franchise.length > 0 && (
-            <AnimeRail title="Related" items={franchise} eyebrow="FRANCHISE" />
-          )}
-
-          {recommendations.length > 0 && (
-            <AnimeRail title="More Like This" items={recommendations} eyebrow="RECOMMENDED" />
-          )}
-        </div>
-
-        {/* ---- Sidebar: Now Playing ---- */}
-        {!isCompact && (
-          <aside className="kuro-nowplaying">
-            <div className="kuro-nowplaying-label">Now Playing</div>
-            <div className="kuro-nowplaying-ep">
-              {epNum}
-              <span>of {fallbackTotal}</span>
-            </div>
-            <div className="kuro-nowplaying-nav">
-              <Link
-                to={prevEpisode != null ? `/watch/${anilistId}/${prevEpisode}` : '#'}
-                className="kuro-button"
-                aria-disabled={prevEpisode == null}
-                onClick={(e) => prevEpisode == null && e.preventDefault()}
-              >
-                <ChevronLeft size={15} /> Prev EP
-              </Link>
-              <Link
-                to={nextEpisode != null ? `/watch/${anilistId}/${nextEpisode}` : '#'}
-                className="kuro-button kuro-button-primary"
-                aria-disabled={nextEpisode == null}
-                onClick={(e) => nextEpisode == null && e.preventDefault()}
-              >
-                Next EP <ChevronRight size={15} />
-              </Link>
-            </div>
-            <div className="kuro-nowplaying-jump">
-              <input
-                type="number"
-                placeholder={String(epNum)}
-                value={jumpValue}
-                onChange={(e) => setJumpValue(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleJumpGo()}
-              />
-              <button type="button" onClick={handleJumpGo}>
-                GO
-              </button>
-            </div>
-          </aside>
-        )}
-        {isCompact && (
-          <div className="kuro-nowplaying-compact">
-            <div className="kuro-nowplaying-label">Now Playing</div>
-            <div className="kuro-nowplaying-ep">
-              {epNum}
-              <span>of {fallbackTotal}</span>
-            </div>
-            <button
-              type="button"
-              className="kuro-episodes-btn"
-              onClick={() => setIsEpisodesOpen(true)}
-            >
-              Episodes
-            </button>
-            <div className="kuro-nowplaying-actions">
-              <Link
-                to={prevEpisode != null ? `/watch/${anilistId}/${prevEpisode}` : '#'}
-                className="kuro-button"
-                aria-disabled={prevEpisode == null}
-                onClick={(e) => prevEpisode == null && e.preventDefault()}
-              >
-                <ChevronLeft size={15} /> Prev EP
-              </Link>
-              <Link
-                to={nextEpisode != null ? `/watch/${anilistId}/${nextEpisode}` : '#'}
-                className="kuro-button kuro-button-primary"
-                aria-disabled={nextEpisode == null}
-                onClick={(e) => nextEpisode == null && e.preventDefault()}
-              >
-                Next EP <ChevronRight size={15} />
-              </Link>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ---- Bottom sheet: episode list ---- */}
-      {isEpisodesOpen && (
-        <div className="kuro-bottom-sheet" onClick={() => setIsEpisodesOpen(false)}>
+      {/* Bottom sheets (shared) */}
+      {episodesSheetOpen && (
+        <div className="kuro-bottom-sheet" onClick={() => setEpisodesSheetOpen(false)}>
           <div className="kuro-bottom-sheet__panel" onClick={(e) => e.stopPropagation()}>
             <div className="kuro-bottom-sheet__handle"></div>
             <h3>Episodes</h3>
@@ -897,7 +1115,7 @@ export default function WatchPage() {
                   type="button"
                   className={`kuro-episode-row${n === epNum ? ' is-current' : ''}`}
                   onClick={() => {
-                    setIsEpisodesOpen(false);
+                    setEpisodesSheetOpen(false);
                     navigate(`/watch/${anilistId}/${n}`);
                   }}
                 >
@@ -932,6 +1150,193 @@ export default function WatchPage() {
         }}
         onDismiss={() => setResumeOpen(false)}
       />
+    </div>
+  );
+}
+
+// Mobile Source Selector - horizontal chips
+function SourceSelectorMobile({
+  sources,
+  currentSource,
+  onSelect,
+  onRetry,
+  failedSourceUrls,
+}: {
+  sources: StreamSource[];
+  currentSource: StreamSource | null;
+  onSelect: (s: StreamSource) => void;
+  onRetry: () => void;
+  failedSourceUrls: Set<string>;
+}) {
+  function sourceLabel(source: StreamSource, index: number): string {
+    if (source.sourceLabel) return source.sourceLabel;
+    try {
+      const hostname = new URL(source.url).hostname;
+      const cleaned = hostname.replace(/^www\./, '');
+      const firstSegment = cleaned.split('.')[0];
+      return firstSegment.charAt(0).toUpperCase() + firstSegment.slice(1);
+    } catch {
+      return `Source ${index + 1}`;
+    }
+  }
+
+  return (
+    <div className="source-selector-mobile" role="radiogroup" aria-label="Source">
+      {sources.length > 0 ? (
+        sources.map((s, i) => {
+          const isActive = currentSource?.url === s.url;
+          const isFailed = failedSourceUrls.has(s.url);
+          return (
+            <button
+              key={s.url}
+              type="button"
+              role="radio"
+              aria-checked={isActive}
+              className={`source-chip ${isActive ? 'is-active' : ''} ${isFailed ? 'is-failed' : ''}`}
+              onClick={() => !isFailed && onSelect(s)}
+              disabled={isFailed}
+            >
+              {sourceLabel(s, i)}
+              <span className="source-chip-quality">{s.quality}</span>
+              {isFailed && <span className="source-chip-failed">Failed</span>}
+            </button>
+          );
+        })
+      ) : (
+        <span className="source-selector-empty">No sources available</span>
+      )}
+      <button type="button" className="source-retry-btn" onClick={onRetry}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
+// Mobile Subtitle Menu - compact trigger + bottom sheet
+function SubtitleMenuMobile() {
+  const {
+    subtitles,
+    currentSubtitle,
+    subtitleOffset,
+    subtitleStyle,
+    audioTracks,
+    audioTrack,
+  } = usePlayerStore(
+    useShallow((state) => ({
+      subtitles: state.subtitles,
+      currentSubtitle: state.currentSubtitle,
+      subtitleOffset: state.subtitleOffset,
+      subtitleStyle: state.subtitleStyle,
+      audioTracks: state.audioTracks,
+      audioTrack: state.audioTrack,
+    }))
+  );
+  const selectSubtitle = usePlayerStore((s) => s.selectSubtitle);
+  const setSubtitleOffset = usePlayerStore((s) => s.setSubtitleOffset);
+  const setSubtitleStyle = usePlayerStore((s) => s.setSubtitleStyle);
+  const setAudioTrack = usePlayerStore((s) => s.setAudioTrack);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [open]);
+
+  return (
+    <div className="subtitle-menu-mobile" ref={ref}>
+      <button
+        type="button"
+        className="subtitle-menu-mobile-trigger"
+        onClick={() => setOpen((o) => !o)}
+        disabled={subtitles.length === 0 && audioTracks.length === 0}
+        aria-expanded={open}
+      >
+        <span>Subs</span>
+        <span className="subtitle-menu-current">
+          {currentSubtitle ? currentSubtitle.label : 'Off'}
+        </span>
+      </button>
+      {open && (
+        <div className="subtitle-menu-mobile-panel">
+          <section>
+            <div className="subtitle-section-title">Subtitles</div>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={!currentSubtitle}
+              className={!currentSubtitle ? 'subtitle-row is-active' : 'subtitle-row'}
+              onClick={() => { selectSubtitle(null); setOpen(false); }}
+            >
+              Off
+            </button>
+            {subtitles.map((t) => (
+              <button
+                key={t.url}
+                type="button"
+                role="menuitemradio"
+                aria-checked={currentSubtitle?.url === t.url}
+                className={currentSubtitle?.url === t.url ? 'subtitle-row is-active' : 'subtitle-row'}
+                onClick={() => { selectSubtitle(t); setOpen(false); }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </section>
+
+          {audioTracks.length > 0 && (
+            <section>
+              <div className="subtitle-section-title">Audio</div>
+              {audioTracks.map((track, index) => (
+                <button
+                  key={`audio-${index}`}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={audioTrack === index}
+                  className={audioTrack === index ? 'subtitle-row is-active' : 'subtitle-row'}
+                  onClick={() => { setAudioTrack(index); setOpen(false); }}
+                >
+                  {track.label ?? track.name ?? track.lang ?? `Audio ${index + 1}`}
+                </button>
+              ))}
+            </section>
+          )}
+
+          {currentSubtitle && (
+            <section>
+              <div className="subtitle-section-title">Offset</div>
+              <input
+                aria-label="Subtitle offset"
+                type="range"
+                min="-5"
+                max="5"
+                step="0.25"
+                value={subtitleOffset}
+                onChange={(e) => setSubtitleOffset(Number(e.target.value))}
+              />
+              <span className="subtitle-offset-value">{subtitleOffset.toFixed(2)}s</span>
+            </section>
+          )}
+
+          <section>
+            <div className="subtitle-section-title">Style</div>
+            {(['default', 'large', 'high-contrast'] as const).map((style) => (
+              <button
+                key={style}
+                type="button"
+                className={subtitleStyle === style ? 'subtitle-row is-active' : 'subtitle-row'}
+                onClick={() => { setSubtitleStyle(style); setOpen(false); }}
+              >
+                {style.replace('-', ' ')}
+              </button>
+            ))}
+          </section>
+        </div>
+      )}
     </div>
   );
 }

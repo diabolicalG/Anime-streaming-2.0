@@ -1,5 +1,6 @@
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
+import { useIsCompact } from '../../hooks/useIsCompact';
 
 interface QualitySelectorProps {
   availableLevels: { height: number; bitrate: number }[];
@@ -10,13 +11,14 @@ export function QualitySelector({ availableLevels }: QualitySelectorProps) {
     useShallow((state) => ({ quality: state.quality }))
   );
   const setQuality = usePlayerStore((s) => s.setQuality);
+  const isCompact = useIsCompact();
 
   const heights = Array.from(
     new Set(availableLevels.map((l) => l.height))
   ).sort((a, b) => b - a);
 
   return (
-    <div className="quality-selector" role="radiogroup" aria-label="Quality">
+    <div className={`quality-selector ${isCompact ? 'quality-selector-compact' : ''}`} role="radiogroup" aria-label="Quality">
       <button
         type="button"
         role="radio"

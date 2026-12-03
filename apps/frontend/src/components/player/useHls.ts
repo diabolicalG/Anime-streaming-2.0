@@ -61,6 +61,7 @@ export function useHls(
   const [currentLevel, setCurrentLevel] = useState<number>(-1);
   const [error, setError] = useState<Error | null>(null);
   const recoveryAttempted = useRef(false);
+  const networkRetryRef = useRef(0);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrackInfo[]>([]);
   const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
 
@@ -84,6 +85,8 @@ export function useHls(
       recoveryAttempted.current = false;
       return;
     }
+
+    networkRetryRef.current = 0;
 
     const nativeHls = videoElement.canPlayType('application/vnd.apple.mpegurl');
 
@@ -160,7 +163,7 @@ export function useHls(
         }
       });
 
-      const networkRetryRef = useRef(0);
+
       const MAX_NETWORK_RETRIES = 3;
 
       // Reset recovery state on successful fragment load so later blips can recover.
@@ -227,6 +230,7 @@ export function useHls(
         setSubtitleTracks([]);
         setAudioTracks([]);
         recoveryAttempted.current = false;
+        networkRetryRef.current = 0;
       };
     }
 

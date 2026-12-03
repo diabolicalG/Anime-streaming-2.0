@@ -289,7 +289,9 @@ export function VideoPlayer({
     if (!video || !currentSubtitle) return;
     const handler = () => applySubtitleOffset();
     video.addEventListener('cuechange', handler);
-    return () => video.removeEventListener('cuechange', handler);
+    return () => {
+      if (video) video.removeEventListener('cuechange', handler);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoElement, currentSubtitle, applySubtitleOffset]);
 
@@ -420,6 +422,7 @@ export function VideoPlayer({
     }
 
     return () => {
+      if (!video) return;
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
       video.removeEventListener('play', handlePlay);
@@ -466,7 +469,9 @@ export function VideoPlayer({
     };
 
     video.addEventListener('loadedmetadata', startIfPlaying);
-    return () => video.removeEventListener('loadedmetadata', startIfPlaying);
+    return () => {
+      if (video) video.removeEventListener('loadedmetadata', startIfPlaying);
+    };
   }, [videoElement, source]);
 
   // ---- Store → element sync ----

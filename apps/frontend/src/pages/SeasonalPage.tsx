@@ -35,13 +35,15 @@ export default function SeasonalPage() {
 
   return (
     <div className="kuro-container kuro-page">
-      <div className="kuro-eyebrow">OBSIDIAN / 05</div>
-      <h1 className="kuro-page-title">Seasonal</h1>
-      <p className="kuro-page-copy">
-        Every season, curated. Pick a quarter and a year to see what aired.
-      </p>
+      <div className="kuro-page-head">
+        <div className="kuro-eyebrow">THIS SEASON</div>
+        <h1 className="kuro-page-title">Seasonal</h1>
+        <p className="kuro-page-copy">
+          Every season, curated. Pick a quarter and a year to see what aired.
+        </p>
+      </div>
 
-      <section className="kuro-section kuro-data-panel">
+      <section className="kuro-section kuro-panel">
         <div className="kuro-toolbar">
           <div className="kuro-filter-row">
             {(['WINTER', 'SPRING', 'SUMMER', 'FALL'] as Season[]).map((s) => (
@@ -77,16 +79,20 @@ export default function SeasonalPage() {
         ) : (
           <>
             {query.isError && (
-              <div className="kuro-page-note">
-                Unable to load this season.
+              <div className="kuro-panel">
+                <p className="kuro-page-copy" style={{ margin: 0 }}>
+                  Unable to load this season.
+                </p>
               </div>
             )}
             {!query.isLoading && items.length === 0 && (
-              <div className="kuro-page-note">
-                No titles for {season} {year}.
+              <div className="kuro-panel">
+                <p className="kuro-page-copy" style={{ margin: 0 }}>
+                  No titles for {season} {year}.
+                </p>
               </div>
             )}
-            <div className="kuro-card-grid">
+            <div className="kuro-card-grid" style={{ gap: 8 }}>
               {items.map((anime: AniListMedia) => (
                 <AnimeCard key={anime.id} anime={anime} />
               ))}
@@ -94,8 +100,8 @@ export default function SeasonalPage() {
             {query.hasNextPage && (
               <button
                 type="button"
-                className="kuro-button"
-                style={{ margin: '24px auto', display: 'flex' }}
+                className="kuro-button kuro-button-primary"
+                style={{ margin: '24px auto 0', display: 'flex' }}
                 onClick={() => query.fetchNextPage()}
               >
                 {query.isFetchingNextPage ? 'Loading…' : 'Load more'}

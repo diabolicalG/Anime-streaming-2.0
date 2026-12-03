@@ -6,6 +6,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './providers/AuthProvider';
 import { QueryProvider } from './providers/QueryProvider';
+import '@fontsource/inter';
 import './app.css';
 
 class RootErrorBoundary extends React.Component<

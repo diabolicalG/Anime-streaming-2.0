@@ -60,7 +60,28 @@ export interface AniListMedia {
       rating?: number | null;
     }>;
   } | null;
-}
+  relations?: {
+    edges: Array<{
+      relationType: string;
+      node: AniListMedia;
+    }>;
+  } | null;
+  tags?: Array<{
+    id: number;
+    name: string;
+    category?: string;
+    rank?: number;
+    isGeneralSpoiler?: boolean;
+    isMediaSpoiler?: boolean;
+    isAdult?: boolean;
+  }> | null;
+  nextAiringEpisode?: {
+    airingAt: number;
+    timeUntilAiring: number;
+    episode: number;
+  } | null;
+  source?: string;
+} 
 
 export interface AniListPageInfo {
   total: number;

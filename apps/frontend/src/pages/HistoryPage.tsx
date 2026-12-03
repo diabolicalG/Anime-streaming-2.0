@@ -47,13 +47,15 @@ export default function HistoryPage() {
 
   return (
     <div className="kuro-container kuro-page">
-      <div className="kuro-eyebrow">OBSIDIAN / 07</div>
-      <h1 className="kuro-page-title">Watch History</h1>
-      <p className="kuro-page-copy">
-        Every episode you've started, in order. Pick up where you left off.
-      </p>
+      <div className="kuro-page-head">
+        <div className="kuro-eyebrow">HISTORY</div>
+        <h1 className="kuro-page-title">Watch History</h1>
+        <p className="kuro-page-copy">
+          Every episode you've started, in order. Pick up where you left off.
+        </p>
+      </div>
 
-      <section className="kuro-section kuro-data-panel">
+      <section className="kuro-section kuro-panel">
         {list.isLoading && (
           <div className="kuro-page-note">Loading history…</div>
         )}

@@ -36,11 +36,13 @@ export default function SettingsPage() {
 
   return (
     <div className="kuro-container kuro-page">
-      <div className="kuro-eyebrow">OBSIDIAN / 10</div>
-      <h1 className="kuro-page-title">Settings & Preferences</h1>
-      <p className="kuro-page-copy">Account risk stays separate from viewing choices, with explicit controls and confirmation-safe actions.</p>
+      <div className="kuro-page-head">
+        <div className="kuro-eyebrow">SETTINGS</div>
+        <h1 className="kuro-page-title">Settings & Preferences</h1>
+        <p className="kuro-page-copy">Account risk stays separate from viewing choices, with explicit controls and confirmation-safe actions.</p>
+      </div>
 
-      <section className="kuro-section kuro-data-panel">
+      <section className="kuro-section kuro-panel">
         <div className="kuro-settings-list">
           {sections.map((name) => (
             <button type="button" key={name} className="kuro-setting-row" onClick={() => setSection(name)} style={{ width: '100%', textAlign: 'left', background: section === name ? 'rgba(155,108,255,.07)' : 'transparent', color: 'inherit' }}>
@@ -50,7 +52,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="kuro-section kuro-data-panel">
+      <section className="kuro-section kuro-panel">
         <div className="kuro-toolbar">
           <div><div className="kuro-eyebrow">{section.toUpperCase()}</div><h2>{section}</h2></div>
           {saved ? <span className="kuro-history-meta">Saved</span> : null}
@@ -69,7 +71,13 @@ export default function SettingsPage() {
           {section === 'Subtitles & audio' && (
             <label className="kuro-field"><span>Preferred subtitle language</span><select value={prefs.subtitleLang} onChange={(e) => setPrefs({ ...prefs, subtitleLang: e.target.value })}><option value="en">English</option><option value="ja">Japanese</option><option value="es">Spanish</option><option value="fr">French</option></select></label>
           )}
-          {['Notifications', 'Privacy', 'Devices'].includes(section) && <div className="kuro-page-note">This section is represented in the current Kuro design system. Existing backend support is intentionally left unchanged until the corresponding feature contract is defined.</div>}
+          {['Notifications', 'Privacy', 'Devices'].includes(section) && (
+            <div className="kuro-panel" style={{ padding: 20 }}>
+              <p className="kuro-page-copy" style={{ margin: 0 }}>
+                This section is represented in the current Kuro design system. Existing backend support is intentionally left unchanged until the corresponding feature contract is defined.
+              </p>
+            </div>
+          )}
           <div><button type="button" className="kuro-button kuro-button-primary" onClick={() => void (section === 'Account & security' ? saveProfile() : savePreferences())}>Save changes</button></div>
         </div>
       </section>

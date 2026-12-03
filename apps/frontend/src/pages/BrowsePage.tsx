@@ -52,14 +52,16 @@ export default function BrowsePage() {
 
   return (
     <div className="kuro-container kuro-page">
-      <div className="kuro-eyebrow">OBSIDIAN / 03</div>
-      <h1 className="kuro-page-title">Browse & Discovery</h1>
-      <p className="kuro-page-copy">
-        Editorial lanes meet powerful filters. Active filters, loading grids,
-        no-match recovery, and end-of-results share one visual grammar.
-      </p>
+      <div className="kuro-page-head">
+        <div className="kuro-eyebrow">DISCOVER</div>
+        <h1 className="kuro-page-title">Browse & Discovery</h1>
+        <p className="kuro-page-copy">
+          Editorial lanes meet powerful filters. Active filters, loading grids,
+          no-match recovery, and end-of-results share one visual grammar.
+        </p>
+      </div>
 
-      <section className="kuro-section kuro-data-panel">
+      <section className="kuro-section kuro-panel">
         <div className="kuro-toolbar">
           <div className="kuro-filter-row">
             {['All', 'Trending', 'New releases', 'Genres', 'Simulcast'].map(
@@ -79,14 +81,7 @@ export default function BrowsePage() {
             <SlidersHorizontal size={13} /> Filters
           </button>
         </div>
-        <div
-          style={{
-            padding: 18,
-            display: 'grid',
-            gridTemplateColumns: 'repeat(5, minmax(0,1fr))',
-            gap: 8,
-          }}
-        >
+        <div className="kuro-filter-grid">
           <select
             className="kuro-field-input"
             aria-label="Genre"
@@ -148,13 +143,17 @@ export default function BrowsePage() {
         ) : (
           <>
             {query.isError && (
-              <div className="kuro-page-note">
-                Unable to load results. Retry without losing your filters.
+              <div className="kuro-panel">
+                <p className="kuro-page-copy" style={{ margin: 0 }}>
+                  Unable to load results. Retry without losing your filters.
+                </p>
               </div>
             )}
             {!query.isLoading && items.length === 0 && (
-              <div className="kuro-page-note">
-                No matches. Clear a filter or try a broader genre.
+              <div className="kuro-panel">
+                <p className="kuro-page-copy" style={{ margin: 0 }}>
+                  No matches. Clear a filter or try a broader genre.
+                </p>
               </div>
             )}
             <div className="kuro-card-grid">
@@ -165,18 +164,15 @@ export default function BrowsePage() {
             {query.hasNextPage && (
               <button
                 type="button"
-                className="kuro-button"
-                style={{ margin: '24px auto', display: 'flex' }}
+                className="kuro-button kuro-button-primary"
+                style={{ margin: '24px auto 0', display: 'flex' }}
                 onClick={() => query.fetchNextPage()}
               >
                 {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
               </button>
             )}
             {!query.hasNextPage && items.length > 0 ? (
-              <p
-                className="kuro-history-meta"
-                style={{ textAlign: 'center', marginTop: 24 }}
-              >
+              <p className="kuro-history-meta" style={{ textAlign: 'center', marginTop: 24 }}>
                 End of results
               </p>
             ) : null}

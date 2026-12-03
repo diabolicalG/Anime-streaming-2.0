@@ -1,6 +1,6 @@
 import { env } from './env';
 
-const allowedOrigins = env.FRONTEND_URL.split(',').map((o) => o.trim());
+const allowedOrigins = env.FRONTEND_URL;
 
 export const corsOptions = {
   origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {

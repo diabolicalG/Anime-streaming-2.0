@@ -11,7 +11,11 @@ const schema = z.object({
   JWT_ACCESS_EXPIRY: z.string().default('15m'),
   JWT_REFRESH_EXPIRY: z.string().default('7d'),
   COOKIE_DOMAIN: z.string().default('localhost'),
-  FRONTEND_URL: z.string().url().default('http://localhost:5173'),
+  FRONTEND_URL: z
+  .string()
+  .default('http://localhost:5173')
+  .transform((value) => value.split(',').map((origin) => origin.trim()))
+  .pipe(z.array(z.string().url()).min(1)),
   ANILIST_API_URL: z.string().min(1).default('https://graphql.anilist.co'),
   CONSUMET_BASE_URL: z.string().url().default('https://api.consumet.org'),
   ANIVEXA_API_URL: z.string().url().default('http://localhost:4000'),
