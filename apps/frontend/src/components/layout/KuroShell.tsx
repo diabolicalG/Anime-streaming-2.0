@@ -40,7 +40,7 @@ const desktopNavItems = [
 // exists in the codebase (AniList provides per-title nextAiringEpisode, not a
 // daily schedule). Linking it to /seasonal would mislead users.
 const mobileNavItems = [
-  { to: '/anime', label: 'Home', icon: Home },
+  { to: '/', label: 'Home', icon: Home },
   { to: '/seasonal', label: 'Seasonal', icon: Compass },
   { to: '/browse', label: 'Filter', icon: Sliders },
 ];
