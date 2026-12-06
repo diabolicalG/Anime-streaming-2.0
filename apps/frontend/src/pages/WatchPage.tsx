@@ -535,7 +535,7 @@ export default function WatchPage() {
             >
               Retry
             </button>
-            <Link to="/" className="kuro-button">
+            <Link to="/anime" className="kuro-button">
               Back to Home
             </Link>
           </div>

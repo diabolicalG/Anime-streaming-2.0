@@ -31,7 +31,7 @@ const LANGUAGE_NAME: Record<TitleLanguage, string> = {
 
 // Desktop primary navigation — preserved exactly as committed on feat/watch-overhaul.
 const desktopNavItems = [
-  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/anime', label: 'Home', icon: Home, end: true },
   { to: '/browse', label: 'Browse', icon: Compass },
   { to: '/watchlist', label: 'My List', icon: Sliders },
 ];
@@ -40,7 +40,7 @@ const desktopNavItems = [
 // exists in the codebase (AniList provides per-title nextAiringEpisode, not a
 // daily schedule). Linking it to /seasonal would mislead users.
 const mobileNavItems = [
-  { to: '/', label: 'Home', icon: Home },
+  { to: '/anime', label: 'Home', icon: Home },
   { to: '/seasonal', label: 'Seasonal', icon: Compass },
   { to: '/browse', label: 'Filter', icon: Sliders },
 ];
@@ -52,7 +52,7 @@ const menuQuickLinks = [
   { label: 'Upcoming', to: '/seasonal' },
   { label: 'Ongoing', to: '/seasonal' },
   { label: 'Completed', to: '/seasonal' },
-  { label: 'Random', to: '/' },
+  { label: 'Random', to: '/anime' },
   { label: 'A-Z', to: '/browse' },
 ];
 
@@ -114,7 +114,7 @@ export function KuroShell({ children }: { children: ReactNode }) {
   return (
     <div className="kuro-app">
       <header className="kuro-topbar">
-        <Link to="/" className="kuro-brand" aria-label="Home" />
+        <Link to="/anime" className="kuro-brand" aria-label="Home" />
         {!isCompact ? (
           <>
             <nav className="kuro-nav kuro-nav-desktop" aria-label="Primary">

@@ -3,6 +3,8 @@ import { Component, ReactNode } from 'react';
 import { useAuthStore } from './store/useAuthStore';
 import { KuroShell } from './components/layout/KuroShell';
 import HomePage from './pages/HomePage';
+import WelcomePage from './pages/WelcomePage';
+import MoviesPage from './pages/MoviesPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import SearchPage from './pages/SearchPage';
@@ -44,7 +46,7 @@ function PublicOnly({ children }: { children: ReactNode }) {
   }
   if (isAuthenticated) {
     const params = new URLSearchParams(location.search);
-    const from = params.get('from') ?? '/';
+    const from = params.get('from') ?? '/anime';
     return <Navigate to={from} replace />;
   }
   return <>{children}</>;
@@ -92,9 +94,9 @@ function NotFound() {
         <p style={{ color: 'var(--kuro-muted)' }}>
           The page you're looking for doesn't exist.
         </p>
-        <a href="/" className="kuro-button kuro-button-primary">
-          Back to home
-        </a>
+            <a href="/anime" className="kuro-button kuro-button-primary">
+              Back to home
+            </a>
       </div>
     </div>
   );
@@ -130,7 +132,9 @@ export default function App() {
         }
       />
       <Route element={<Shell />}>
-        <Route path="/" element={<HomePage />} />
+        <Route path="/" element={<WelcomePage />} />
+        <Route path="/anime" element={<HomePage />} />
+        <Route path="/movies" element={<MoviesPage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/browse" element={<BrowsePage />} />
         <Route path="/seasonal" element={<SeasonalPage />} />

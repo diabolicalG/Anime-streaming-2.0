@@ -234,7 +234,7 @@ export default function AnimeDetailPage() {
       <div className="kuro-container kuro-page">
         <div className="kuro-page-note">
           This title could not be loaded.{' '}
-          <button className="kuro-button" onClick={() => navigate('/')}>
+          <button className="kuro-button" onClick={() => navigate('/anime')}>
             Back to home
           </button>
         </div>

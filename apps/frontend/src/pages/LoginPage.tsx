@@ -17,7 +17,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(email, password);
-      navigate('/');
+      navigate('/anime');
     } catch (err: any) {
       setError(err.response?.data?.error?.message || 'Unable to sign in');
     } finally {
@@ -30,7 +30,7 @@ export default function LoginPage() {
       <div className="kuro-auth-art"><div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 40%, rgba(155,108,255,.28), transparent 22rem), linear-gradient(135deg,#15111f,#07080c)' }} /></div>
       <div className="kuro-auth-content">
         <div className="kuro-form kuro-panel">
-          <Link to="/" className="kuro-brand">KURO</Link>
+          <Link to="/anime" className="kuro-brand">KURO</Link>
           <div className="kuro-eyebrow" style={{ marginTop: 48 }}>SIGN IN</div>
           <h1>Welcome back</h1>
           <p>Sign in to continue watching, keep your history inspectable, and pick up exactly where you left off.</p>

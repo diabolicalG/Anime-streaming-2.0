@@ -21,7 +21,7 @@ export default function RegisterPage() {
     setError('');
     try {
       await register(email, username, password);
-      navigate('/');
+      navigate('/anime');
     } catch (err: any) {
       setError(err.response?.data?.error?.message || 'Unable to create account');
     } finally {
@@ -34,7 +34,7 @@ export default function RegisterPage() {
       <div className="kuro-auth-art"><div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 40% 20%, rgba(155,108,255,.2), transparent 20rem), linear-gradient(160deg,#0b0c12,#1b1426)' }} /></div>
       <div className="kuro-auth-content">
         <div className="kuro-form kuro-panel">
-          <Link to="/" className="kuro-brand">KURO</Link>
+          <Link to="/anime" className="kuro-brand">KURO</Link>
           <div className="kuro-eyebrow" style={{ marginTop: 48 }}>CREATE ACCOUNT</div>
           <h1>Create your profile</h1>
           <p>Keep taste, playback, and momentum in one private place.</p>
