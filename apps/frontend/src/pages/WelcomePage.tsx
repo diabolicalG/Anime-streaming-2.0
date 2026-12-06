@@ -7,8 +7,7 @@ type CatalogueItem = {
   disabled: boolean;
 };
 
-// Catalogue driving the landing-page cards. Flipping Movies to
-// disabled: false is the one-line change needed to enable it.
+// Catalogue driving the landing-page cards.
 const CATALOGUE: CatalogueItem[] = [
   {
     title: 'Anime',
@@ -20,7 +19,7 @@ const CATALOGUE: CatalogueItem[] = [
     title: 'Movies',
     blurb: 'Feature films from around the world.',
     to: '/movies',
-    disabled: true,
+    disabled: false,
   },
 ];
 
@@ -39,21 +38,11 @@ export default function WelcomePage() {
             <Link
               key={item.title}
               to={item.to}
-              className={`kuro-welcome__card${item.disabled ? ' kuro-welcome__card--disabled' : ''}`}
-              aria-disabled={item.disabled}
-              tabIndex={item.disabled ? -1 : 0}
-              onClick={(event) => {
-                if (item.disabled) {
-                  event.preventDefault();
-                }
-              }}
+              className="kuro-welcome__card"
             >
               <div className="kuro-welcome__card-body">
                 <h2 className="kuro-welcome__card-title">{item.title}</h2>
                 <p className="kuro-welcome__card-blurb">{item.blurb}</p>
-                {item.disabled && (
-                  <span className="kuro-welcome__tag">Coming soon</span>
-                )}
               </div>
             </Link>
           ))}

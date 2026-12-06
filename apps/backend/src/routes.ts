@@ -3,6 +3,7 @@ import { authController } from './controllers/authController';
 import { animeController } from './controllers/animeController';
 import { authMiddleware } from './middleware/auth';
 import userRoutes from './routes/user';
+import movieboxRoutes from './providers/moviebox/moviebox.routes';
 
 const router = Router();
 
@@ -10,6 +11,9 @@ const router = Router();
 router.get('/health', (_req, res) => {
   res.json({ success: true, data: { status: 'ok', timestamp: new Date().toISOString() } });
 });
+
+// MovieBox provider (isolated, additive)
+router.use('/moviebox', movieboxRoutes);
 
 // Auth routes
 router.post('/auth/register', authController.register);

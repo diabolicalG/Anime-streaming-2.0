@@ -9,7 +9,9 @@
     "dev:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
     "dev:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8000",
     "dev:server": "tsx watch src/index.ts",
-    "dev": "concurrently -n ax,ku,be -c magenta,cyan,green \"npm run dev:anivexa\" \"npm run dev:kuhi\" \"npm run dev:server\"",
+    "dev:node": "concurrently -n ax,ku,be -c magenta,cyan,green \"npm run dev:anivexa\" \"npm run dev:kuhi\" \"npm run dev:server\"",
+    "dev:moviebox": "cd ../../moviebox-mobile-api && PORT=8001 ./venv/bin/python moviebox_api_server.py",
+    "dev": "concurrently -n \"node,moviebox\" -c \"blue,magenta\" \"npm run dev:node\" \"npm run dev:moviebox\"",
 
     "start:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
     "start:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8000",

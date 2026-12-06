@@ -62,6 +62,10 @@ class RouteErrorBoundary extends Component<
     return { hasError: true, error };
   }
 
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('[RouteErrorBoundary]', error.message, '\n', info.componentStack ?? '');
+  }
+
   render() {
     if (this.state.hasError) {
       return (
