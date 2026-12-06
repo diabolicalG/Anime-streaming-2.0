@@ -220,28 +220,6 @@ export default function AnimeDetailPage() {
     }
   };
 
-  // ---- Loading / Error states ----
-  if (animeQuery.isLoading) {
-    return (
-      <div className="kuro-container kuro-page">
-        <div className="kuro-page-note">Loading title…</div>
-      </div>
-    );
-  }
-
-  if (animeQuery.isError || !anime) {
-    return (
-      <div className="kuro-container kuro-page">
-        <div className="kuro-page-note">
-          This title could not be loaded.{' '}
-          <button className="kuro-button" onClick={() => navigate('/anime')}>
-            Back to home
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   const filteredEpisodes = Array.from({ length: totalEpisodes }, (_, i) => i + 1)
     .filter((ep) => epSearch === '' || ep.toString().includes(epSearch));
 
@@ -265,6 +243,28 @@ export default function AnimeDetailPage() {
     const c = chunks[chunkIndex] ?? chunks[0];
     return filteredEpisodes.filter((n) => n >= c.start && n <= c.end);
   }, [filteredEpisodes, chunks, chunkIndex]);
+
+  // ---- Loading / Error states ----
+  if (animeQuery.isLoading) {
+    return (
+      <div className="kuro-container kuro-page">
+        <div className="kuro-page-note">Loading title…</div>
+      </div>
+    );
+  }
+
+  if (animeQuery.isError || !anime) {
+    return (
+      <div className="kuro-container kuro-page">
+        <div className="kuro-page-note">
+          This title could not be loaded.{' '}
+          <button className="kuro-button" onClick={() => navigate('/anime')}>
+            Back to home
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const title = anime.title.english || anime.title.romaji || anime.title.userPreferred;
 
