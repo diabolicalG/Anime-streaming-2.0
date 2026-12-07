@@ -28,13 +28,27 @@ const schema = z.object({
   DEMO_USER_USERNAME: z.string().default('demo'),
   KUHI_API_URL: z.string().url().default('http://localhost:8000'),
   MIRURO_API_URL: z.string().url().default('http://localhost:8001'),
+  MOVIEBOX_API_URL: z.string().url().default('http://localhost:8001'),
+  MOVIEBOX_DETAIL_TIMEOUT_MS: z.coerce.number().default(30000),
+  MOVIEBOX_CATALOGUE_TIMEOUT_MS: z.coerce.number().default(15000),
+  MOVIEBOX_RETRY_MAX_ATTEMPTS: z.coerce.number().default(3),
+  MOVIEBOX_RETRY_BASE_DELAY_MS: z.coerce.number().default(500),
   MIRURO_ENABLED: z
     .string()
     .transform((v) => v === 'true')
     .default('false'),
+  MIRURO_PROXY_URL: z.string().optional().default(''),
+  MIRURO_NO_PROXY: z.string().default('localhost,127.0.0.1'),
   PROVIDER_MAPPING_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.6),
   STREAM_PROXY_ALLOWED_HOSTS: z.string().min(1),
   STREAM_PROXY_ALLOWED_REFERRER_HOSTS: z.string().min(1),
+  PROVIDER_RACE_PER_PROVIDER_TIMEOUT_MS: z.coerce.number().default(6000),
+  PROVIDER_RACE_OVERALL_DEADLINE_MS: z.coerce.number().default(10000),
+  PROVIDER_RACE_GRACE_WINDOW_MS: z.coerce.number().default(150),
+  PROVIDER_RACE_CIRCUIT_BREAKER_FAILURES: z.coerce.number().default(3),
+  PROVIDER_RACE_CIRCUIT_BREAKER_COOLDOWN_MS: z.coerce.number().default(30000),
+  CACHE_RACE_TTL_SECONDS: z.coerce.number().default(300),
+  STREAM_QUALITY_HEIGHT: z.coerce.number().default(480),
 });
 
 const parsed = schema.safeParse(process.env);

@@ -50,6 +50,47 @@ function mapAudioTracks(hls: Hls | null): AudioTrackInfo[] {
   }));
 }
 
+/** Redact the query string (signed tokens) from a URL for safe logging. */
+function redactUrl(url: string | undefined): string {
+  if (!url) return '(no url)';
+  try {
+    const u = new URL(url, 'http://localhost');
+    return `${u.origin}${u.pathname}?[redacted]`;
+  } catch {
+    return '(invalid url)';
+  }
+}
+
+/** Classify an hls.js error into a coarse category for diagnostics. */
+function classifyHlsError(data: { type?: string; details?: string }): string {
+  const details = data.details ?? '';
+  if (details === 'FRAG_LOAD_TIMEOUT') return 'FRAGMENT_LOAD_TIMEOUT';
+  if (details.includes('MANIFEST')) return 'MANIFEST_LOAD_OR_PARSE';
+  if (details.includes('FRAG_PARSING') || details.includes('FRAG_DECRYPT'))
+    return 'FRAGMENT_PARSE_OR_DEMUX';
+  if (details.includes('BUFFER_APPEND')) return 'BUFFER_APPEND';
+  if (details.includes('BUFFER_INCOMPATIBLE') || details.includes('BUFFER_ADD'))
+    return 'MEDIA_OR_DECODE';
+  if (data.type === 'networkError') return 'HTTP_OR_NETWORK';
+  if (data.type === 'mediaError') return 'MEDIA_OR_DECODE';
+  return 'OTHER';
+}
+
+/** Pick the highest level at or below the target height; fall back to lowest. */
+function pickInitialLevel(levels: Level[], targetHeight: number): number {
+  if (levels.length === 0) return -1;
+  let bestIdx = -1;
+  let bestHeight = -Infinity;
+  for (let i = 0; i < levels.length; i++) {
+    const h = levels[i].height ?? 0;
+    if (h <= targetHeight && h > bestHeight) {
+      bestHeight = h;
+      bestIdx = i;
+    }
+  }
+  return bestIdx === -1 ? levels.length - 1 : bestIdx;
+}
+
 export function useHls(
   videoElement: HTMLVideoElement | null,
   src: string | null,
@@ -62,6 +103,7 @@ export function useHls(
   const [error, setError] = useState<Error | null>(null);
   const recoveryAttempted = useRef(false);
   const networkRetryRef = useRef(0);
+  const pendingAutoRestoreRef = useRef(false);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrackInfo[]>([]);
   const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
 
@@ -83,6 +125,7 @@ export function useHls(
       setSubtitleTracks([]);
       setAudioTracks([]);
       recoveryAttempted.current = false;
+      pendingAutoRestoreRef.current = false;
       return;
     }
 
@@ -91,9 +134,6 @@ export function useHls(
     const nativeHls = videoElement.canPlayType('application/vnd.apple.mpegurl');
 
     if (isSupported) {
-      const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-      const dataSaver = Boolean(connection?.saveData);
-
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false, // lowLatencyMode causes timing glitches on VOD, not LL streams
@@ -142,15 +182,22 @@ export function useHls(
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setLevels(hls.levels || []);
-        setCurrentLevel(-1);
         syncTracks();
-        // Data saver: start capped at 480p on slow/metered connections.
-        if (dataSaver && hls.levels.length > 0) {
-          const level480 = hls.levels.findIndex((l) => l.height <= 480);
-          if (level480 >= 0) {
-            hls.currentLevel = level480;
-            setCurrentLevel(level480);
-          }
+        // Start at the highest level at or below 480p (else the lowest) so hls.js
+        // does not fetch the huge 1080p (level-0) segments that exceed the fragment
+        // load timeout on slow connections. ABR is restored after the first buffered
+        // fragment (see FRAG_BUFFERED below).
+        const targetHeight = 480;
+        const startIdx = pickInitialLevel(hls.levels || [], targetHeight);
+        if (startIdx >= 0 && startIdx < (hls.levels || []).length) {
+          hls.currentLevel = startIdx;
+          setCurrentLevel(startIdx);
+          pendingAutoRestoreRef.current = true;
+          console.info(
+            `[hls] initial level=${startIdx} (${hls.levels[startIdx]?.height ?? '?'}p) of ${hls.levels.length}; ABR resumes after first buffered fragment`
+          );
+        } else {
+          setCurrentLevel(-1);
         }
       });
 
@@ -172,13 +219,32 @@ export function useHls(
         networkRetryRef.current = 0;
       });
 
-      hls.on(Hls.Events.ERROR, (_, data) => {
-        if (!data.fatal) {
-          const fragInfo = data.frag ? `level=${data.frag.level}` : '';
-          console.warn(
-            `[hls.js] Non-fatal error: ${data.type} - ${data.details}`,
-            fragInfo
+      // After the first media fragment is successfully buffered, restore automatic
+      // ABR selection so the player can increase quality dynamically. This keeps the
+      // low initial level only for startup (avoids the level-0 1080p timeout).
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        if (pendingAutoRestoreRef.current) {
+          pendingAutoRestoreRef.current = false;
+          hls.currentLevel = -1;
+          setCurrentLevel(-1);
+          console.info(
+            '[hls] first fragment buffered; restored automatic ABR (currentLevel=-1)'
           );
+        }
+      });
+
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        const frag = data.frag as
+          | { level?: number; duration?: number; url?: string }
+          | undefined;
+        const level = frag?.level ?? data.level;
+        const duration = frag?.duration;
+        const status = (data as { response?: { code?: number } }).response?.code;
+        const url = redactUrl(frag?.url ?? (data as { url?: string }).url);
+        const category = classifyHlsError(data);
+        const logLine = `[hls] ${data.fatal ? 'FATAL' : 'non-fatal'} ${category}: type=${data.type} details=${data.details} level=${level} duration=${duration} status=${status} url=${url}`;
+        if (!data.fatal) {
+          console.warn(logLine);
           return;
         }
 
@@ -231,6 +297,7 @@ export function useHls(
         setAudioTracks([]);
         recoveryAttempted.current = false;
         networkRetryRef.current = 0;
+        pendingAutoRestoreRef.current = false;
       };
     }
 

@@ -14,7 +14,7 @@ const OVERRIDE_MAP: Record<
 > = {};
 
 // Providers that accept AniList IDs directly (no title-search scoring required).
-const DIRECT_RESOLVE_PROVIDERS = new Set(['anivexa']);
+const DIRECT_RESOLVE_PROVIDERS = new Set(['anivexa', 'miruro']);
 
 interface AniListMediaForMapping {
   title: { romaji: string; english?: string; native: string };

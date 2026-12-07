@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Expand, SkipBack, SkipForward } from 'lucide-react';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
@@ -28,6 +29,8 @@ const QUALITY_HEIGHTS: Record<string, number> = {
   '240p': 240,
 };
 
+const ICON_SIZE = 20;
+
 export function VideoPlayer({
   source,
   onReady,
@@ -40,12 +43,18 @@ export function VideoPlayer({
   onLevelsChange,
   onSourceExpired,
 }: VideoPlayerProps) {
-  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
-  const [isBuffering, setIsBuffering] = useState(false);
+  // ---- Refs ----
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  // Guards against duplicate/conflicting play() requests from rapid clicks.
+  const playRequestRef = useRef(false);
+  // Debounce timer for auto-hiding controls on desktop.
+  const controlsHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // ---- Store (read) ----
   const {
     isPlaying,
-    volume,
+    volume: storeVolume,
     playbackRate,
     quality,
     currentSubtitle,
@@ -65,6 +74,7 @@ export function VideoPlayer({
     }))
   );
 
+  // ---- Store (write) ----
   const setPlaying = usePlayerStore((s) => s.setPlaying);
   const setCurrentTime = usePlayerStore((s) => s.setCurrentTime);
   const setDuration = usePlayerStore((s) => s.setDuration);
@@ -76,6 +86,7 @@ export function VideoPlayer({
   const setAudioTrack = usePlayerStore((s) => s.setAudioTrack);
   const selectSubtitle = usePlayerStore((s) => s.selectSubtitle);
 
+  // ---- HLS ----
   const {
     hls,
     levels,
@@ -86,7 +97,7 @@ export function VideoPlayer({
     audioTracks: manifestAudioTracks,
     setSubtitleTrack,
     setAudioTrack: setHlsAudioTrack,
-  } = useHls(videoElement, source?.url ?? null, {
+  } = useHls(videoRef.current, source?.url ?? null, {
     referrer: source?.referrer,
     headers: source?.headers,
   });
@@ -100,22 +111,36 @@ export function VideoPlayer({
   });
   callbacksRef.current = { onReady, onError, onEnded, onPause, onTimeUpdate };
 
-  const seekBy = (delta: number) => {
-    if (!videoElement) return;
-    videoElement.currentTime = Math.max(
-      0,
-      Math.min(videoElement.duration || Infinity, videoElement.currentTime + delta)
-    );
-  };
-
-  const mobile = useMobilePlayer({ videoElement, onSeek: seekBy });
-
-  const readyFiredRef = useRef(false);
-  const expiredFiredRef = useRef(false);
-  const lastReportedTimeRef = useRef(0);
-  const cueBaseTimesRef = useRef(
-    new WeakMap<TextTrackCue, { start: number; end: number }>()
+  const seekBy = useCallback(
+    (delta: number) => {
+      const el = videoRef.current;
+      if (!el) return;
+      el.currentTime = Math.max(
+        0,
+        Math.min(el.duration || Infinity, el.currentTime + delta)
+      );
+    },
+    []
   );
+
+  const mobile = useMobilePlayer({ videoElement: videoRef.current, onSeek: seekBy });
+
+  // ---- Local UI state ----
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [savedVolume, setSavedVolume] = useState(storeVolume);
+  const [openMenu, setOpenMenu] = useState<'quality' | 'subtitle' | 'audio' | null>(null);
+  const [seekTooltip, setSeekTooltip] = useState<{ time: number; x: number } | null>(null);
+
+  // ---- Derived values ----
+  const el = videoRef.current;
+  const duration = el?.duration || 0;
+  const currentTime = el?.currentTime || 0;
+  const isMobile = mobile.isMobile;
+  const progressPercent =
+    duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
   const levelsKey = levels.map((l) => `${l.height}-${l.bitrate}`).join(',');
   const subtitleKey = manifestSubtitleTracks
@@ -130,7 +155,225 @@ export function VideoPlayer({
     (track) => !!track.url && !track.url.startsWith('hls:')
   );
 
-  // ---- Preferred subtitle language (native sidecar tracks) ----
+  // =========================================================================
+  // Playback actions
+  // =========================================================================
+
+  /**
+   * Start playback on the real <video> element. Retries once the element can
+   * play if the first attempt rejects (media still loading). This is the
+   * single source of truth for "start playing".
+   */
+  const play = useCallback(async () => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    if (playRequestRef.current) return;
+    if (!videoEl.paused) {
+      playRequestRef.current = false;
+      return;
+    }
+    playRequestRef.current = true;
+    try {
+      await videoEl.play();
+    } catch (err) {
+      // Media not ready yet — retry on canplay. Also check readyState to catch
+      // the case where canplay already fired between the reject and this catch.
+      if (videoEl.readyState >= 2 && videoEl.paused) {
+        void videoEl.play().catch(() => {});
+      } else {
+        const onCanPlay = () => {
+          const current = videoRef.current;
+          if (current && current.paused) {
+            void current.play().catch(() => {});
+          }
+        };
+        videoEl.addEventListener('canplay', onCanPlay, { once: true });
+      }
+    } finally {
+      playRequestRef.current = false;
+    }
+  }, []);
+
+  const pause = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (videoEl && !videoEl.paused) videoEl.pause();
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    if (videoEl.paused) void play();
+    else pause();
+  }, [play, pause]);
+
+  // =========================================================================
+  // Store ↔ element sync
+  // =========================================================================
+
+  // isPlaying → play/pause on the element.
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    if (isPlaying) {
+      if (videoEl.paused) {
+        const promise = videoEl.play();
+        if (promise && typeof promise.catch === 'function') promise.catch(() => {});
+      }
+    } else if (!videoEl.paused) {
+      videoEl.pause();
+    }
+  }, [isPlaying]);
+
+  // Volume sync.
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    videoEl.muted = isMuted;
+    videoEl.volume = isMuted ? 0 : storeVolume;
+  }, [storeVolume, isMuted]);
+
+  // Playback rate sync.
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    if (videoEl.playbackRate !== playbackRate) videoEl.playbackRate = playbackRate;
+  }, [playbackRate]);
+
+  // =========================================================================
+  // Media element event wiring
+  // =========================================================================
+
+  const readyFiredRef = useRef(false);
+  const expiredFiredRef = useRef(false);
+  const lastReportedTimeRef = useRef(0);
+  const cueBaseTimesRef = useRef(
+    new WeakMap<TextTrackCue, { start: number; end: number }>()
+  );
+
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    const handleTimeUpdate = () => {
+      const ct = videoEl.currentTime;
+      const dur = videoEl.duration;
+      if (typeof ct !== 'number') return;
+
+      callbacksRef.current.onTimeUpdate?.(ct, dur);
+
+      if (Math.abs(ct - lastReportedTimeRef.current) >= 1) {
+        lastReportedTimeRef.current = ct;
+        setCurrentTime(ct);
+      }
+    };
+
+    const handleLoadedMetadata = () => {
+      const dur = videoEl.duration;
+      if (typeof dur === 'number' && dur > 0) setDuration(dur);
+      if (initialTime > 0 && Number.isFinite(initialTime)) {
+        const target = Math.min(initialTime, Math.max(0, dur || initialTime));
+        try {
+          videoEl.currentTime = target;
+          lastReportedTimeRef.current = target;
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+
+    const handlePlay = () => {
+      setPlaying(true);
+      if (!readyFiredRef.current) {
+        readyFiredRef.current = true;
+        callbacksRef.current.onReady?.(videoEl);
+      }
+    };
+
+    const handlePause = () => {
+      setPlaying(false);
+      callbacksRef.current.onPause?.();
+    };
+
+    const handleEnded = () => {
+      setPlaying(false);
+      callbacksRef.current.onEnded?.();
+    };
+
+    const handleError = () => {
+      const err = videoEl.error;
+      callbacksRef.current.onError?.(
+        new Error(err?.message || `MediaError code ${err?.code ?? 'unknown'}`)
+      );
+    };
+
+    const handleVolumeChange = () => {
+      const vol = videoEl.volume;
+      if (typeof vol === 'number' && Math.abs(vol - storeVolume) > 0.01)
+        setVolume(vol);
+      setIsMuted(videoEl.muted);
+    };
+
+    const handleRateChange = () => {
+      const rate = videoEl.playbackRate;
+      if (typeof rate === 'number' && rate !== playbackRate)
+        setPlaybackRate(rate);
+    };
+
+    // Buffering state — native media events are the source of truth.
+    const handleWaiting = () => setIsBuffering(true);
+    const handleStalled = () => setIsBuffering(true);
+    const handleSeeking = () => setIsBuffering(true);
+    const handlePlaying = () => {
+      setPlaying(true);
+      setIsBuffering(false);
+    };
+    const handleSeeked = () => setIsBuffering(false);
+    const handleCanPlay = () => setIsBuffering(false);
+    const handleLoadStart = () => setIsBuffering(true);
+
+    videoEl.addEventListener('timeupdate', handleTimeUpdate);
+    videoEl.addEventListener('loadedmetadata', handleLoadedMetadata);
+    videoEl.addEventListener('play', handlePlay);
+    videoEl.addEventListener('playing', handlePlaying);
+    videoEl.addEventListener('pause', handlePause);
+    videoEl.addEventListener('ended', handleEnded);
+    videoEl.addEventListener('error', handleError);
+    videoEl.addEventListener('waiting', handleWaiting);
+    videoEl.addEventListener('stalled', handleStalled);
+    videoEl.addEventListener('seeking', handleSeeking);
+    videoEl.addEventListener('seeked', handleSeeked);
+    videoEl.addEventListener('canplay', handleCanPlay);
+    videoEl.addEventListener('loadstart', handleLoadStart);
+    videoEl.addEventListener('volumechange', handleVolumeChange);
+    videoEl.addEventListener('ratechange', handleRateChange);
+
+    if (videoEl.readyState >= 3) setIsBuffering(false);
+
+    return () => {
+      videoEl.removeEventListener('timeupdate', handleTimeUpdate);
+      videoEl.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      videoEl.removeEventListener('play', handlePlay);
+      videoEl.removeEventListener('playing', handlePlaying);
+      videoEl.removeEventListener('pause', handlePause);
+      videoEl.removeEventListener('ended', handleEnded);
+      videoEl.removeEventListener('error', handleError);
+      videoEl.removeEventListener('waiting', handleWaiting);
+      videoEl.removeEventListener('stalled', handleStalled);
+      videoEl.removeEventListener('seeking', handleSeeking);
+      videoEl.removeEventListener('seeked', handleSeeked);
+      videoEl.removeEventListener('canplay', handleCanPlay);
+      videoEl.removeEventListener('loadstart', handleLoadStart);
+      videoEl.removeEventListener('volumechange', handleVolumeChange);
+      videoEl.removeEventListener('ratechange', handleRateChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoRef.current, initialTime, onPause, setPlaying, setCurrentTime, setDuration, setVolume, setPlaybackRate, storeVolume, playbackRate, isMuted]);
+
+  // =========================================================================
+  // HLS integration
+  // =========================================================================
+
+  // Preferred subtitle language (native sidecar tracks).
   useEffect(() => {
     if (!preferredSubtitleLang || nativeSubtitleTracks.length === 0) return;
     if (source?.audio === 'dub') return;
@@ -141,7 +384,7 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preferredSubtitleLang, subtitleKey, selectSubtitle, source?.audio]);
 
-  // ---- Initialize audio track ONCE per source ----
+  // Initialize audio track ONCE per source.
   useEffect(() => {
     if (audioTrack !== -1) return;
     if (manifestAudioTracks.length === 0) return;
@@ -149,7 +392,7 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioKey, audioTrack, setAudioTrack]);
 
-  // ---- Propagate user's audio choice to hls.js ----
+  // Propagate user's audio choice to hls.js.
   useEffect(() => {
     if (audioTrack < 0) return;
     if (audioTrack >= manifestAudioTracks.length) return;
@@ -157,7 +400,7 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioTrack, audioKey, setHlsAudioTrack]);
 
-  // ---- Register HLS subtitle metadata with the store ----
+  // Register HLS subtitle metadata with the store.
   useEffect(() => {
     if (manifestSubtitleTracks.length === 0) return;
     setManifestSubtitles(
@@ -172,13 +415,13 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subtitleKey, setManifestSubtitles]);
 
-  // ---- Register HLS audio metadata with the store ----
+  // Register HLS audio metadata with the store.
   useEffect(() => {
     setAudioTracks(manifestAudioTracks);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioKey, setAudioTracks]);
 
-  // ---- HLS error → caller ----
+  // HLS error → caller.
   useEffect(() => {
     if (!hlsError) return;
     const message = hlsError.message ?? '';
@@ -194,14 +437,14 @@ export function VideoPlayer({
     callbacksRef.current.onError?.(hlsError);
   }, [hlsError, onSourceExpired]);
 
-  // ---- Emit available levels ----
+  // Emit available levels.
   useEffect(() => {
     if (!onLevelsChange) return;
     onLevelsChange(levels.map((l) => ({ height: l.height, bitrate: l.bitrate })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levelsKey, onLevelsChange]);
 
-  // ---- Quality selection ----
+  // Quality selection.
   useEffect(() => {
     if (levels.length === 0) return;
     if (quality === 'auto') {
@@ -215,7 +458,10 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quality, levelsKey, currentLevel, setLevel]);
 
-  // ---- Subtitle offset: one-shot apply on cue load, optional poll when offset !== 0 ----
+  // =========================================================================
+  // Subtitle offset
+  // =========================================================================
+
   const offsetTimerRef = useRef<number | null>(null);
   const clearOffsetTimer = () => {
     if (offsetTimerRef.current !== null) {
@@ -225,8 +471,8 @@ export function VideoPlayer({
   };
 
   const applySubtitleOffset = useCallback(() => {
-    const video = videoElement;
-    if (!video || !currentSubtitle) return;
+    const videoEl = videoRef.current;
+    if (!videoEl || !currentSubtitle) return;
 
     const collectCues = (): TextTrackCue[] => {
       const cues: TextTrackCue[] = [];
@@ -240,8 +486,8 @@ export function VideoPlayer({
         }
         return cues;
       }
-      for (let i = 0; i < video.textTracks.length; i += 1) {
-        const track = video.textTracks[i];
+      for (let i = 0; i < videoEl.textTracks.length; i += 1) {
+        const track = videoEl.textTracks[i];
         if (
           track.label !== currentSubtitle.label &&
           track.language !== currentSubtitle.lang
@@ -265,15 +511,13 @@ export function VideoPlayer({
       cue.startTime = Math.max(0, base.start + subtitleOffset);
       cue.endTime = Math.max(cue.startTime, base.end + subtitleOffset);
     }
-  }, [videoElement, currentSubtitle, hls, subtitleOffset]);
+  }, [currentSubtitle, hls, subtitleOffset]);
 
-  // One-shot apply whenever offset, subtitle, or hls changes.
   useEffect(() => {
-    if (!videoElement || !currentSubtitle) return;
+    if (!videoRef.current || !currentSubtitle) return;
     applySubtitleOffset();
-  }, [videoElement, currentSubtitle, applySubtitleOffset]);
+  }, [videoRef.current, currentSubtitle, applySubtitleOffset]);
 
-  // Poll only when offset is nonzero (late-loaded cues may not exist yet).
   useEffect(() => {
     clearOffsetTimer();
     if (subtitleOffset !== 0) {
@@ -283,32 +527,30 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subtitleOffset, applySubtitleOffset]);
 
-  // cuechange-driven apply so late-loaded cues get the offset without polling.
   useEffect(() => {
-    const video = videoElement;
-    if (!video || !currentSubtitle) return;
+    const videoEl = videoRef.current;
+    if (!videoEl || !currentSubtitle) return;
     const handler = () => applySubtitleOffset();
-    video.addEventListener('cuechange', handler);
+    videoEl.addEventListener('cuechange', handler);
     return () => {
-      if (video) video.removeEventListener('cuechange', handler);
+      videoEl.removeEventListener('cuechange', handler);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoElement, currentSubtitle, applySubtitleOffset]);
+  }, [videoRef.current, currentSubtitle, applySubtitleOffset]);
 
-  // ---- Preferred subtitle language for HLS subtitles ----
+  // Preferred subtitle language for HLS subtitles.
   useEffect(() => {
     if (!preferredSubtitleLang || manifestSubtitleTracks.length === 0) return;
     if (source?.audio === 'dub') return;
     const index = manifestSubtitleTracks.findIndex(
       (track) =>
-        String(track.lang ?? '').toLowerCase() ===
-        preferredSubtitleLang.toLowerCase()
+        String(track.lang ?? '').toLowerCase() === preferredSubtitleLang.toLowerCase()
     );
     if (index >= 0) setSubtitleTrack(index);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preferredSubtitleLang, subtitleKey, setSubtitleTrack, source?.audio]);
 
-  // ---- Reflect currentSubtitle selection into hls.js ----
+  // Reflect currentSubtitle selection into hls.js.
   useEffect(() => {
     if (!currentSubtitle) {
       setSubtitleTrack(-1);
@@ -320,194 +562,212 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSubtitle, setSubtitleTrack]);
 
-  // ---- Media element event wiring ----
-  useEffect(() => {
-    const video = videoElement;
-    if (!video) return;
+  // =========================================================================
+  // Reset on source change
+  // =========================================================================
 
-    const handleTimeUpdate = () => {
-      const ct = video.currentTime;
-      const dur = video.duration;
-      if (typeof ct !== 'number') return;
-
-      callbacksRef.current.onTimeUpdate?.(ct, dur);
-
-      if (Math.abs(ct - lastReportedTimeRef.current) >= 1) {
-        lastReportedTimeRef.current = ct;
-        setCurrentTime(ct);
-      }
-    };
-
-    const handleLoadedMetadata = () => {
-      const dur = video.duration;
-      if (typeof dur === 'number' && dur > 0) setDuration(dur);
-      if (initialTime > 0 && Number.isFinite(initialTime)) {
-        const target = Math.min(initialTime, Math.max(0, dur || initialTime));
-        try {
-          video.currentTime = target;
-          lastReportedTimeRef.current = target;
-        } catch {
-          /* ignore */
-        }
-      }
-    };
-
-    const handlePlay = () => {
-      setPlaying(true);
-      if (!readyFiredRef.current) {
-        readyFiredRef.current = true;
-        callbacksRef.current.onReady?.(video);
-      }
-    };
-
-    const handlePause = () => {
-      setPlaying(false);
-      callbacksRef.current.onPause?.();
-    };
-
-    const handleEnded = () => {
-      setPlaying(false);
-      callbacksRef.current.onEnded?.();
-    };
-
-    const handleError = () => {
-      const err = video.error;
-      callbacksRef.current.onError?.(
-        new Error(err?.message || `MediaError code ${err?.code ?? 'unknown'}`)
-      );
-    };
-
-    const handleVolumeChange = () => {
-      const vol = video.volume;
-      if (typeof vol === 'number' && Math.abs(vol - volume) > 0.01)
-        setVolume(vol);
-    };
-
-    const handleRateChange = () => {
-      const rate = video.playbackRate;
-      if (typeof rate === 'number' && rate !== playbackRate)
-        setPlaybackRate(rate);
-    };
-
-    // Buffering state handlers - native media events are the source of truth
-    // hls.js fragment/level loading events fire during normal pipeline operation
-    // and do not indicate actual buffering, so they are intentionally NOT used.
-    const handleWaiting = () => setIsBuffering(true);
-    const handleStalled = () => setIsBuffering(true);
-    const handleSeeking = () => setIsBuffering(true);
-    const handlePlaying = () => setIsBuffering(false);
-    const handleSeeked = () => setIsBuffering(false);
-    const handleCanPlay = () => setIsBuffering(false);
-    const handleLoadStart = () => setIsBuffering(true);
-
-    video.addEventListener('timeupdate', handleTimeUpdate);
-    video.addEventListener('loadedmetadata', handleLoadedMetadata);
-    video.addEventListener('play', handlePlay);
-    video.addEventListener('playing', handlePlaying);
-    video.addEventListener('pause', handlePause);
-    video.addEventListener('ended', handleEnded);
-    video.addEventListener('error', handleError);
-    video.addEventListener('waiting', handleWaiting);
-    video.addEventListener('stalled', handleStalled);
-    video.addEventListener('seeking', handleSeeking);
-    video.addEventListener('seeked', handleSeeked);
-    video.addEventListener('canplay', handleCanPlay);
-    video.addEventListener('loadstart', handleLoadStart);
-    video.addEventListener('volumechange', handleVolumeChange);
-    video.addEventListener('ratechange', handleRateChange);
-
-    // Immediate check: if video already has enough data buffered, don't show spinner
-    if (video.readyState >= 3) {
-      setIsBuffering(false);
-    }
-
-    return () => {
-      if (!video) return;
-      video.removeEventListener('timeupdate', handleTimeUpdate);
-      video.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      video.removeEventListener('play', handlePlay);
-      video.removeEventListener('playing', handlePlaying);
-      video.removeEventListener('pause', handlePause);
-      video.removeEventListener('ended', handleEnded);
-      video.removeEventListener('error', handleError);
-      video.removeEventListener('waiting', handleWaiting);
-      video.removeEventListener('stalled', handleStalled);
-      video.removeEventListener('seeking', handleSeeking);
-      video.removeEventListener('seeked', handleSeeked);
-      video.removeEventListener('canplay', handleCanPlay);
-      video.removeEventListener('loadstart', handleLoadStart);
-      video.removeEventListener('volumechange', handleVolumeChange);
-      video.removeEventListener('ratechange', handleRateChange);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoElement, initialTime, onPause]);
-
-  // ---- isPlaying → play/pause ----
-  useEffect(() => {
-    const video = videoElement;
-    if (!video) return;
-    if (isPlaying) {
-      if (video.paused) {
-        const promise = video.play();
-        if (promise && typeof promise.catch === 'function') promise.catch(() => {});
-      }
-    } else if (!video.paused) {
-      video.pause();
-    }
-  }, [isPlaying, videoElement]);
-
-  // ---- Autoplay on source change if store says playing ----
-  useEffect(() => {
-    const video = videoElement;
-    if (!video || !source) return;
-
-    const startIfPlaying = () => {
-      if (usePlayerStore.getState().isPlaying && video.paused) {
-        const promise = video.play();
-        if (promise && typeof promise.catch === 'function') promise.catch(() => {});
-      }
-    };
-
-    video.addEventListener('loadedmetadata', startIfPlaying);
-    return () => {
-      if (video) video.removeEventListener('loadedmetadata', startIfPlaying);
-    };
-  }, [videoElement, source]);
-
-  // ---- Store → element sync ----
-  useEffect(() => {
-    const video = videoElement;
-    if (!video) return;
-    if (Math.abs(video.volume - volume) > 0.01) video.volume = volume;
-  }, [volume, videoElement]);
-
-  useEffect(() => {
-    const video = videoElement;
-    if (!video) return;
-    if (video.playbackRate !== playbackRate) video.playbackRate = playbackRate;
-  }, [playbackRate, videoElement]);
-
-  // ---- Reset on source change ----
   useEffect(() => {
     readyFiredRef.current = false;
+    expiredFiredRef.current = false;
     lastReportedTimeRef.current = 0;
     cueBaseTimesRef.current = new WeakMap();
-  }, [sourceUrl]);
+    // CRITICAL: reset isPlaying so the Play button shows for the new source.
+    // isPlaying persists in the store across episodes; without this reset the
+    // button stays hidden on a new episode even though the new video is paused.
+    setPlaying(false);
+    setIsBuffering(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceUrl, setPlaying]);
+
+  // =========================================================================
+  // Controls visibility (auto-hide on desktop)
+  // =========================================================================
+
+  const resetControlsTimer = useCallback(() => {
+    if (controlsHideTimer.current) {
+      clearTimeout(controlsHideTimer.current);
+      controlsHideTimer.current = null;
+    }
+    if (!isMobile) {
+      setControlsVisible(true);
+      controlsHideTimer.current = setTimeout(() => setControlsVisible(false), 3000);
+    }
+  }, [isMobile]);
 
   useEffect(() => {
-    expiredFiredRef.current = false;
-  }, [sourceUrl]);
+    const container = containerRef.current;
+    if (!container) return;
+    container.addEventListener('mousemove', resetControlsTimer);
+    container.addEventListener('mouseleave', resetControlsTimer);
+    return () => {
+      container.removeEventListener('mousemove', resetControlsTimer);
+      container.removeEventListener('mouseleave', resetControlsTimer);
+      if (controlsHideTimer.current) clearTimeout(controlsHideTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoRef.current, resetControlsTimer]);
+
+  // =========================================================================
+  // Fullscreen / PiP
+  // =========================================================================
+
+  // Track fullscreen state.
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    const container = containerRef.current;
+    try {
+      if (!document.fullscreenElement && container) {
+        void container.requestFullscreen();
+      } else if (document.fullscreenElement) {
+        void document.exitFullscreen();
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const togglePip = useCallback(() => {
+    void mobile.enterPip();
+  }, [mobile.enterPip]);
+
+  // =========================================================================
+  // Seek / volume helpers
+  // =========================================================================
+
+  const seekTo = useCallback(
+    (fraction: number) => {
+      const videoEl = videoRef.current;
+      if (!videoEl || !videoEl.duration) return;
+      videoEl.currentTime = Math.max(
+        0,
+        Math.min(videoEl.duration, fraction * videoEl.duration)
+      );
+    },
+    []
+  );
+
+  const handleProgressClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const fraction = (event.clientX - rect.left) / rect.width;
+      seekTo(Math.max(0, Math.min(1, fraction)));
+    },
+    [seekTo]
+  );
+
+  const handleProgressChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const fraction = Number(event.target.value) / 100;
+      seekTo(fraction);
+    },
+    [seekTo]
+  );
+
+  const handleVolumeChangeInput = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const v = Number(event.target.value);
+      setIsMuted(false);
+      setSavedVolume(v);
+      setVolume(v);
+    },
+    [setVolume]
+  );
+
+  const handleVolumeClick = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      if (!next && savedVolume > 0) setVolume(savedVolume);
+      else if (next) setVolume(0);
+      return next;
+    });
+  }, [savedVolume, setVolume]);
+
+  // =========================================================================
+  // Keyboard shortcuts
+  // =========================================================================
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // Ignore when user is typing in an input.
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement
+      )
+        return;
+      switch (event.code) {
+        case 'Space':
+        case 'KeyK':
+          event.preventDefault();
+          void togglePlay();
+          break;
+        case 'ArrowLeft':
+          event.preventDefault();
+          seekBy(-10);
+          break;
+        case 'ArrowRight':
+          event.preventDefault();
+          seekBy(10);
+          break;
+        case 'KeyM':
+          event.preventDefault();
+          setIsMuted((m) => !m);
+          break;
+        case 'KeyF':
+          event.preventDefault();
+          toggleFullscreen();
+          break;
+        case 'KeyJ':
+          event.preventDefault();
+          void mobile.enterPip();
+          break;
+        default:
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [togglePlay, seekBy, mobile.enterPip, toggleFullscreen]);
+
+  // =========================================================================
+  // Render
+  // =========================================================================
+
+  const qualityOptions = levels.map((l) => ({ label: `${l.height}p`, height: l.height }));
+
+  // Combine HLS and native subtitle tracks for the selector menu.
+  const allSubtitleTracks = [
+    ...manifestSubtitleTracks.map((t, i) => ({
+      url: `hls:${i}`,
+      lang: t.lang ?? '',
+      label: t.label ?? t.name ?? t.lang ?? `Subtitle ${i + 1}`,
+      default: Boolean(t.default),
+    } as SubtitleTrack)),
+    ...nativeSubtitleTracks,
+  ];
 
   return (
-    <div className={`w-full aspect-video bg-black subtitle-style-${subtitleStyle}`}>
+    <div
+      ref={containerRef}
+      className={`relative w-full aspect-video bg-black group subtitle-style-${subtitleStyle}`}
+      onTouchStart={(e) => mobile.onTouchStart(e as any)}
+      onTouchEnd={(e) => mobile.onTouchEnd(e as any)}
+    >
+      {/* Video element — no native controls; we provide our own. */}
       <video
-        ref={setVideoElement}
-        className="w-full h-full"
-        onTouchStart={mobile.onTouchStart}
-        onTouchEnd={mobile.onTouchEnd}
+        ref={videoRef}
+        className="w-full h-full block"
         playsInline
-        controls
         crossOrigin="anonymous"
+        onClick={togglePlay}
+        onDoubleClick={toggleFullscreen}
       >
         {nativeSubtitleTracks.map((track) => (
           <track
@@ -521,12 +781,337 @@ export function VideoPlayer({
         ))}
       </video>
 
+      {/* Central overlay Play button — shown when paused and not buffering. */}
+      {!isPlaying && !isBuffering && (
+        <button
+          type="button"
+          data-testid="central-play-button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void play();
+          }}
+          aria-label="Play"
+          className="absolute left-1/2 top-1/2 z-30 flex h-24 w-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-2xl transition-opacity"
+        >
+          <Play size={ICON_SIZE} fill="currentColor" />
+        </button>
+      )}
+
+      {/* Buffering overlay. */}
       {isBuffering && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/40 z-10">
-          <div className="animate-spin rounded-full h-8 w-8 border-4 border-indigo-500 border-t-transparent"></div>
-          <span className="ml-2 text-sm text-white font-medium">Buffering…</span>
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60">
+          <div className="flex flex-col items-center gap-2">
+            <div className="animate-spin rounded-full h-10 w-10 border-4 border-indigo-500 border-t-transparent" />
+            <span className="text-sm text-white font-medium">Loading…</span>
+          </div>
         </div>
       )}
+
+      {/* Control bar — hidden after inactivity on desktop, always on mobile. */}
+      <div
+        className={`absolute inset-x-0 bottom-0 z-30 px-4 pb-4 pt-2 ${
+          controlsVisible || isMobile
+            ? 'opacity-100 pointer-events-auto transition-opacity duration-300'
+            : 'opacity-0 pointer-events-none transition-opacity duration-300'
+        }`}
+      >
+        {/* Background gradient for readability. */}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent pointer-events-none" />
+
+        <div className="relative flex items-center gap-3 max-w-[1200px] mx-auto">
+          {/* Play / Pause. */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void togglePlay();
+            }}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-black hover:bg-white transition-colors"
+          >
+            {isPlaying ? (
+              <Pause size={ICON_SIZE} fill="currentColor" />
+            ) : (
+              <Play size={ICON_SIZE} fill="currentColor" />
+            )}
+          </button>
+
+          {/* Progress bar. */}
+          <div
+            className="relative flex-1 min-w-0"
+            onClick={handleProgressClick}
+            onMouseMove={(e: React.MouseEvent<HTMLDivElement>) => {
+              if (!seekTooltip) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const x = e.clientX - rect.left;
+              const fraction = Math.max(0, Math.min(1, x / rect.width));
+              const time = fraction * duration;
+              setSeekTooltip({ time, x });
+            }}
+            onMouseLeave={() => setSeekTooltip(null)}
+          >
+            <input
+              type="range"
+              min="0"
+              max={duration > 0 ? 100 : 100}
+              value={progressPercent}
+              onChange={handleProgressChange}
+              className="w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+            />
+            <div
+              className="absolute top-0 left-0 h-1 bg-indigo-500 rounded-lg pointer-events-none"
+              style={{ width: `${progressPercent}%` }}
+            />
+            {seekTooltip && (
+              <div
+                className="absolute -top-8 flex items-center gap-1 px-2 py-1 rounded bg-black/90 text-white text-xs pointer-events-none whitespace-nowrap"
+                style={{
+                  left: seekTooltip.x,
+                  transform: 'translateX(-50%)',
+                }}
+              >
+                <span>
+                  {Math.floor(seekTooltip.time / 60)}:{String(
+                    Math.floor(seekTooltip.time % 60)
+                  ).padStart(2, '0')}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Time display. */}
+          <span className="text-xs text-gray-300 w-16 text-right tabular-nums">
+            {currentTime > 0
+              ? `${Math.floor(currentTime / 60)}:${String(
+                  Math.floor(currentTime % 60)
+                ).padStart(2, '0')}`
+              : '0:00'}
+          </span>
+          <span className="text-xs text-gray-500 w-16 text-right tabular-nums">
+            {duration > 0
+              ? `-${Math.floor((duration - currentTime) / 60)}:${String(
+                  Math.floor((duration - currentTime) % 60)
+                ).padStart(2, '0')}`
+              : '-0:00'}
+          </span>
+
+          {/* Skip back / forward. */}
+          <button
+            type="button"
+            onClick={() => void seekBy(-10)}
+            aria-label="Skip back 10 seconds"
+            className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+          >
+            <SkipBack size={ICON_SIZE} fill="currentColor" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void seekBy(10)}
+            aria-label="Skip forward 10 seconds"
+            className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+          >
+            <SkipForward size={ICON_SIZE} fill="currentColor" />
+          </button>
+
+          {/* Volume. */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleVolumeClick();
+              }}
+              aria-label={isMuted ? 'Unmute' : 'Mute'}
+              className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+            >
+              {isMuted ? (
+                <VolumeX size={ICON_SIZE} fill="currentColor" />
+              ) : (
+                <Volume2 size={ICON_SIZE} fill="currentColor" />
+              )}
+            </button>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={isMuted ? 0 : savedVolume}
+              onChange={handleVolumeChangeInput}
+              className="absolute bottom-[-28px] right-1/2 w-24 h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500 translate-x-1/2 mb-2 opacity-0 group-hover:opacity-100 transition-opacity"
+            />
+          </div>
+
+          {/* Quality selector. */}
+          {levels.length > 0 && (
+            <div className="relative group">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenMenu('quality');
+                }}
+                aria-label="Quality"
+                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+              >
+                <Expand size={ICON_SIZE} fill="currentColor" />
+              </button>
+              {openMenu === 'quality' && (
+                <div className="absolute bottom-full right-0 mb-2 w-24 bg-surface border border-border-subtle rounded-card shadow-xl py-1 z-40">
+                  {qualityOptions.map((q) => (
+                    <button
+                      key={q.label}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setQuality(q.label === 'auto' ? 'auto' : q.label);
+                        setOpenMenu(null);
+                      }}
+                      className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
+                        quality === (q.label === 'auto' ? 'auto' : q.label)
+                          ? 'bg-accent text-white'
+                          : 'text-gray-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Subtitle selector. */}
+          {allSubtitleTracks.length > 0 && (
+            <div className="relative group">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenMenu('subtitle');
+                }}
+                aria-label="Subtitles"
+                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+              >
+                <SkipForward size={ICON_SIZE} fill="currentColor" />
+              </button>
+              {openMenu === 'subtitle' && (
+                <div className="absolute bottom-full right-0 mb-2 w-48 bg-surface border border-border-subtle rounded-card shadow-xl py-1 z-40">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectSubtitle(null);
+                      setOpenMenu(null);
+                    }}
+                    className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
+                      !currentSubtitle
+                        ? 'bg-accent text-white'
+                        : 'text-gray-300 hover:bg-white/10'
+                    }`}
+                  >
+                    Off
+                  </button>
+                  {allSubtitleTracks
+                    .filter(
+                      (t, i, arr) =>
+                        arr.findIndex(
+                          (x) => x.lang === t.lang && x.label === t.label
+                        ) === i
+                    )
+                    .map((track) => (
+                      <button
+                        key={`${track.lang}-${track.label}`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          selectSubtitle(track);
+                          setOpenMenu(null);
+                        }}
+                        className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
+                          currentSubtitle?.lang === track.lang &&
+                          currentSubtitle?.label === track.label
+                            ? 'bg-accent text-white'
+                            : 'text-gray-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {track.label || track.lang}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Audio track selector. */}
+          {manifestAudioTracks.length > 1 && (
+            <div className="relative group">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenMenu('audio');
+                }}
+                aria-label="Audio track"
+                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+              >
+                <Expand size={ICON_SIZE} fill="currentColor" />
+              </button>
+              {openMenu === 'audio' && (
+                <div className="absolute bottom-full right-0 mb-2 w-48 bg-surface border border-border-subtle rounded-card shadow-xl py-1 z-40">
+                  {manifestAudioTracks.map((track, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setAudioTrack(i);
+                        setOpenMenu(null);
+                      }}
+                      className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
+                        audioTrack === i ? 'bg-accent text-white' : 'text-gray-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {track.label || track.lang || `Audio ${i + 1}`}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Picture in Picture. */}
+          {mobile.pipSupported && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void togglePip();
+              }}
+              aria-label="Picture in Picture"
+              className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+            >
+              <Expand size={ICON_SIZE} fill="currentColor" />
+            </button>
+          )}
+
+          {/* Fullscreen. */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void toggleFullscreen();
+            }}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+          >
+            {isFullscreen ? (
+              <Minimize size={ICON_SIZE} fill="currentColor" />
+            ) : (
+              <Maximize size={ICON_SIZE} fill="currentColor" />
+            )}
+          </button>
+        </div>
+      </div>
 
       {mobile.isMobile && mobile.dataSaverRecommended && (
         <div className="mobile-data-saver" role="status">
@@ -535,17 +1120,6 @@ export function VideoPlayer({
             Use 480p
           </button>
         </div>
-      )}
-
-      {mobile.isMobile && mobile.pipSupported && (
-        <button
-          type="button"
-          className="mobile-pip-button"
-          onClick={() => void mobile.enterPip()}
-          aria-label="Picture in Picture"
-        >
-          PiP
-        </button>
       )}
     </div>
   );

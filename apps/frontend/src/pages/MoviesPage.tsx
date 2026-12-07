@@ -1,96 +1,76 @@
-import { Link, useNavigate } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Search as SearchIcon } from 'lucide-react';
-import { api } from '../services/api';
-import { usePlayerStore } from '../store/usePlayerStore';
-import type { StreamSource } from '../types/streaming';
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Search as SearchIcon, X } from 'lucide-react';
+import { movieboxApi } from '../services/moviebox';
+import type { MovieboxItem, MovieboxSection } from '../types/moviebox';
+import { MovieHero } from '../components/moviebox/MovieHero';
+import { MovieRail } from '../components/moviebox/MovieRail';
+import { MovieCard } from '../components/moviebox/MovieCard';
+import { MovieGridSkeleton, MovieDiscoverySkeleton } from '../components/moviebox/MovieSkeleton';
+import { MovieEmptyState, MovieErrorState } from '../components/moviebox/MovieStates';
+
+const BANNER_TYPES = new Set(['BANNER', 'banner']);
+
+function findBanner(sections: MovieboxSection[]): MovieboxItem | null {
+  for (const section of sections) {
+    if (section.type && BANNER_TYPES.has(section.type) && section.items.length > 0) {
+      return section.items[0];
+    }
+  }
+  return null;
+}
 
 export default function MoviesPage() {
-  const navigate = useNavigate();
-  const { setSources, selectSource } = usePlayerStore(
-    (s) => ({
-      setSources: s.setSources,
-      selectSource: s.selectSource,
-    })
+  const [input, setInput] = useState('');
+  const [searchTerm, setSearchTerm] = useState<string | null>(null);
+
+  const discovery = useQuery({
+    queryKey: ['moviebox', 'discovery'],
+    queryFn: () => movieboxApi.discovery(),
+  });
+  const trending = useQuery({
+    queryKey: ['moviebox', 'trending'],
+    queryFn: () => movieboxApi.trending(),
+  });
+  const catalogue = useQuery({
+    queryKey: ['moviebox', 'movies'],
+    queryFn: () => movieboxApi.movies(),
+  });
+
+  const search = useQuery({
+    queryKey: ['moviebox', 'search', searchTerm],
+    queryFn: () => movieboxApi.search(searchTerm as string),
+    enabled: !!searchTerm,
+  });
+
+  const banner = useMemo(
+    () => findBanner(catalogue.data ?? []),
+    [catalogue.data]
   );
 
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Array<{
-    id: string;
-    title: string;
-    type: string;
-    year?: number;
-    image?: string | null;
-  }>>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const catalogueSections = useMemo(
+    () =>
+      (catalogue.data ?? []).filter(
+        (section) => !(section.type && BANNER_TYPES.has(section.type))
+      ),
+    [catalogue.data]
+  );
 
-  const fetchMovies = useCallback(async (q: string) => {
-    if (!q || !q.trim()) {
-      setResults([]);
-      setError(null);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const { data } = await api.get<{
-        success: boolean;
-        data: Array<{
-          id: string;
-          title: string;
-          type: string;
-          year?: number;
-          image?: string | null;
-        }>;
-      }>(`/api/moviebox/search?q=${encodeURIComponent(q.trim())}`);
-      if (!data.success) throw new Error('Search failed');
-      setResults(data.data ?? []);
-    } catch (err: any) {
-      setError(err?.message ?? 'MovieBox search failed');
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const isSearching = searchTerm !== null;
+  const discoveryLoading =
+    discovery.isLoading || trending.isLoading || catalogue.isLoading;
+  const discoveryError =
+    discovery.isError || trending.isError || catalogue.isError;
 
-  const playMovie = async (id: string) => {
-    setLoading(true);
-    try {
-      const { data } = await api.get<{
-        success: boolean;
-        data: {
-          url: string;
-          quality: string;
-          isM3U8?: boolean;
-          headers?: Record<string, string>;
-          sourceLabel?: string;
-        };
-      }>(`/api/moviebox/movie/${id}/stream`);
-      if (!data.success || !data.data?.url) throw new Error('No stream URL returned');
-
-      const source: StreamSource = {
-        url: data.data.url,
-        quality: data.data.quality ?? '1080P',
-        isM3U8: data.data.isM3U8 ?? false,
-        headers: data.data.headers,
-        sourceLabel: data.data.sourceLabel ?? 'MovieBox',
-      };
-      setSources([source]);
-      selectSource(source);
-      navigate('/watch/0/1');
-    } catch (err: any) {
-      setError(err?.message ?? 'Failed to load movie stream');
-    } finally {
-      setLoading(false);
-    }
+  const submitSearch = (value: string) => {
+    const trimmed = value.trim();
+    setSearchTerm(trimmed ? trimmed : null);
   };
 
-  useEffect(() => {
-    inputRef.current?.focus();
-    fetchMovies('2024');
-  }, [fetchMovies]);
+  const clearSearch = () => {
+    setInput('');
+    setSearchTerm(null);
+  };
 
   return (
     <div className="kuro-page">
@@ -98,89 +78,140 @@ export default function MoviesPage() {
         <div className="kuro-page-head">
           <div>
             <div className="kuro-eyebrow">MOVIEBOX</div>
-            <h1 className="kuro-page-title">Movies</h1>
+            <h1 className="kuro-page-title">{isSearching ? 'Search' : 'Movies'}</h1>
           </div>
         </div>
 
-        {/* Search bar */}
-        <div className="kuro-panel" style={{ padding: 20, marginBottom: 20 }}>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <input
-              ref={inputRef}
-              type="text"
-              placeholder="Search movies (e.g. Inception)"
-              value={query}
-              onChange={(e) => setQuery((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') fetchMovies((e.target as HTMLInputElement).value);
-              }}
-              className="kuro-field-input"
-              style={{ flex: 1, padding: '10px 14px', borderRadius: 10, background: 'rgba(255,255,255,.025)', border: '1px solid var(--kuro-border)', color: '#fff', fontSize: 13 }}
-            />
+        <div className="kuro-movie-searchbar">
+          <SearchIcon size={16} className="kuro-search-icon" />
+          <input
+            type="text"
+            placeholder="Search movies and series…"
+            value={input}
+            onChange={(e) => setInput((e.target as HTMLInputElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') submitSearch(input);
+            }}
+            className="kuro-field-input"
+            aria-label="Search MovieBox"
+          />
+          <button
+            type="button"
+            className="kuro-button kuro-button-primary"
+            style={{ padding: '0 20px', minHeight: 42 }}
+            disabled={!input.trim()}
+            onClick={() => submitSearch(input)}
+          >
+            Search
+          </button>
+          {isSearching ? (
             <button
               type="button"
-              disabled={loading || !query.trim()}
-              onClick={() => fetchMovies(query)}
-              className="kuro-button kuro-button-primary"
-              style={{ padding: '0 20px', minHeight: 42 }}
+              className="kuro-button"
+              style={{ padding: '0 14px', minHeight: 42 }}
+              onClick={clearSearch}
+              aria-label="Clear search"
             >
-              {loading ? 'Searching…' : 'Search'}
+              <X size={16} />
             </button>
-          </div>
-          <SearchIcon size={16} style={{ position: 'absolute', left: 18, top: '50%', transform: 'translateY(-50%)', color: 'var(--kuro-muted-2)' }} />
+          ) : null}
         </div>
 
-        {error && (
-          <div className="kuro-page-note" style={{ marginBottom: 12, color: '#ffadb0', background: 'rgba(255,173,176,.08)', borderColor: 'rgba(255,173,176,.25)', padding: 12, borderRadius: 10 }}>
-            {error}
-          </div>
+        {isSearching ? (
+          <SearchResults
+            term={searchTerm as string}
+            isLoading={search.isLoading}
+            isError={search.isError}
+            items={search.data ?? []}
+            onRetry={() => search.refetch()}
+          />
+        ) : discoveryLoading ? (
+          <MovieDiscoverySkeleton />
+        ) : discoveryError ? (
+          <MovieErrorState
+            onRetry={() => {
+              void discovery.refetch();
+              void trending.refetch();
+              void catalogue.refetch();
+            }}
+          />
+        ) : (
+          <DiscoveryView
+            banner={banner}
+            trending={trending.data ?? []}
+            discovery={discovery.data ?? []}
+            sections={catalogueSections}
+          />
         )}
-
-        {loading && results.length === 0 && (
-          <div className="kuro-page-note" style={{ marginBottom: 12, color: 'var(--kuro-muted)', padding: 12, borderRadius: 10 }}>
-            Loading movies…
-          </div>
-        )}
-
-        {results.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 14 }}>
-            {results.map((item) => (
-              <div
-                key={item.id}
-                onClick={() => playMovie(item.id)}
-                className="kuro-card"
-                style={{ cursor: 'pointer', transition: 'transform .18s ease, border-color .18s ease' }}
-              >
-                <div className="kuro-card-art" style={{ position: 'relative', aspectRatio: '2/3', overflow: 'hidden', background: '#0f1116', borderRadius: 8, marginBottom: 10 }}>
-                  {item.image ? (
-                    <img src={item.image} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  ) : (
-                    <div style={{ width: '100%', height: '100%', background: '#171a22', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--kuro-muted)', fontSize: 11 }}>
-                      No poster
-                    </div>
-                  )}
-                </div>
-                <div className="kuro-card-body" style={{ padding: '10px 12px 10px' }}>
-                  <h3 style={{ margin: '0 0 6px 0', color: '#fff', fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</h3>
-                  <p style={{ margin: 0, color: 'var(--kuro-muted-2)', fontSize: 11 }}>
-                    {item.type === 'MOVIE' ? 'Movie' : item.type === 'TV' ? 'Series' : item.type}{item.year ? ` · ${item.year}` : ''}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {results.length === 0 && !loading && !error && query.trim() && (
-          <div className="kuro-page-note" style={{ marginBottom: 12, color: 'var(--kuro-muted)', padding: 12, borderRadius: 10 }}>
-            No movies found.
-          </div>
-        )}
-
-        <Link to="/" className="kuro-button kuro-button-primary" style={{ marginTop: 20 }}>
-          Back to welcome
-        </Link>
       </div>
+    </div>
+  );
+}
+
+function DiscoveryView({
+  banner,
+  trending,
+  discovery,
+  sections,
+}: {
+  banner: MovieboxItem | null;
+  trending: MovieboxItem[];
+  discovery: MovieboxItem[];
+  sections: MovieboxSection[];
+}) {
+  const hasContent =
+    !!banner ||
+    trending.length > 0 ||
+    discovery.length > 0 ||
+    sections.length > 0;
+
+  if (!hasContent) {
+    return <MovieEmptyState message="The movie catalogue is empty right now." />;
+  }
+
+  return (
+    <>
+      {banner ? <MovieHero item={banner} /> : null}
+      {trending.length > 0 ? (
+        <MovieRail title="Trending Movies" eyebrow="TRENDING" items={trending} />
+      ) : null}
+      {discovery.length > 0 ? (
+        <MovieRail title="Discover" eyebrow="RECOMMENDED" items={discovery} />
+      ) : null}
+      {sections.map((section) => (
+        <MovieRail
+          key={`${section.title}-${section.type ?? ''}`}
+          title={section.title}
+          items={section.items}
+        />
+      ))}
+    </>
+  );
+}
+
+function SearchResults({
+  term,
+  isLoading,
+  isError,
+  items,
+  onRetry,
+}: {
+  term: string;
+  isLoading: boolean;
+  isError: boolean;
+  items: MovieboxItem[];
+  onRetry: () => void;
+}) {
+  if (isLoading) return <MovieGridSkeleton count={12} />;
+  if (isError) return <MovieErrorState onRetry={onRetry} />;
+  if (items.length === 0) {
+    return <MovieEmptyState message={`No results for “${term}”.`} />;
+  }
+  return (
+    <div className="kuro-card-grid">
+      {items.map((item) => (
+        <MovieCard key={item.subjectId || item.id} item={item} compact />
+      ))}
     </div>
   );
 }

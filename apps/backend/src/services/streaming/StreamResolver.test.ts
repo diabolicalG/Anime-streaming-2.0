@@ -319,4 +319,82 @@ describe('StreamResolver', () => {
     });
   });
 
+  // Regression: a prior 480p-only backend filter rejected every provider source
+  // (providers emit quality 'auto' / 'Ani.pm'), breaking the /sources contract.
+  // These tests lock in that valid provider sources are always retained.
+  describe('sources contract (no quality-based rejection)', () => {
+    it('retains sources with quality "auto"', async () => {
+      providerRegistry.getEpisodeSourcesWithFallback = async () => [
+        { url: 'http://example.com/auto.m3u8', quality: 'auto', isM3U8: true, headers: {}, referrer: 'kuhi', subtitles: [] },
+      ];
+
+      const result = await streamResolver.resolveSources(255997, 1, 'test-episode-id');
+      expect(result.error).toBeUndefined();
+      expect(result.sources).toHaveLength(1);
+      expect(result.sources[0].quality).toBe('auto');
+      expect(result.sources[0].url).toBe('http://example.com/auto.m3u8');
+    });
+
+    it('retains sources with quality "Ani.pm"', async () => {
+      providerRegistry.getEpisodeSourcesWithFallback = async () => [
+        { url: 'http://example.com/anipm.m3u8', quality: 'Ani.pm', isM3U8: true, headers: {}, referrer: 'anivexa', subtitles: [] },
+      ];
+
+      const result = await streamResolver.resolveSources(255997, 1, 'test-episode-id');
+      expect(result.error).toBeUndefined();
+      expect(result.sources).toHaveLength(1);
+      expect(result.sources[0].quality).toBe('Ani.pm');
+      expect(result.sources[0].url).toBe('http://example.com/anipm.m3u8');
+    });
+
+    it('retains recognized quality labels (480p/720p/1080p) with correct tiers', async () => {
+      providerRegistry.getEpisodeSourcesWithFallback = async () => [
+        { url: 'http://example.com/480.m3u8', quality: '480p', isM3U8: true, headers: {}, referrer: 'kuhi', subtitles: [] },
+        { url: 'http://example.com/720.m3u8', quality: '720p', isM3U8: true, headers: {}, referrer: 'kuhi', subtitles: [] },
+        { url: 'http://example.com/1080.m3u8', quality: '1080p', isM3U8: true, headers: {}, referrer: 'kuhi', subtitles: [] },
+      ];
+
+      const result = await streamResolver.resolveSources(255997, 1, 'test-episode-id');
+      expect(result.error).toBeUndefined();
+      expect(result.sources).toHaveLength(3);
+      const byUrl = new Map(result.sources.map((s) => [s.url, s]));
+      expect(byUrl.get('http://example.com/480.m3u8')!.qualityTier).toBe('HD');
+      expect(byUrl.get('http://example.com/720.m3u8')!.qualityTier).toBe('HD');
+      expect(byUrl.get('http://example.com/1080.m3u8')!.qualityTier).toBe('FHD');
+    });
+
+    it('handles empty provider responses with NO_SOURCES (no 480p error)', async () => {
+      providerRegistry.getEpisodeSourcesWithFallback = async () => [];
+
+      const result = await streamResolver.resolveSources(255997, 1, 'test-episode-id');
+      expect(result.sources).toHaveLength(0);
+      expect(result.error?.code).toBe('NO_SOURCES');
+    });
+
+    it('keeps the /sources response structure unchanged', async () => {
+      providerRegistry.getEpisodeSourcesWithFallback = async () => [
+        {
+          url: 'http://example.com/stream.m3u8',
+          quality: 'auto',
+          isM3U8: true,
+          headers: { Referer: 'https://embed.example.com/' },
+          referrer: 'https://embed.example.com/',
+          subtitles: [{ url: 'http://example.com/sub.vtt', lang: 'en', label: 'English', default: false }],
+        },
+      ];
+
+      const result = await streamResolver.resolveSources(255997, 1, 'test-episode-id');
+      expect(result).toHaveProperty('sources');
+      expect(result.sources).toHaveLength(1);
+      const source = result.sources[0];
+      expect(source).toHaveProperty('url');
+      expect(source).toHaveProperty('quality');
+      expect(source).toHaveProperty('isM3U8');
+      expect(source).toHaveProperty('qualityTier');
+      expect(source).toHaveProperty('resolution');
+      expect(source.subtitles).toHaveLength(1);
+      expect(source.subtitles![0]).toMatchObject({ url: 'http://example.com/sub.vtt', lang: 'en', label: 'English' });
+    });
+  });
+
 });

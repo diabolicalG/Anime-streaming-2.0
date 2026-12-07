@@ -4,7 +4,10 @@ const g = globalThis as any;
 g.window = g;
 g.IS_REACT_ACT_ENVIRONMENT = true;
 g.HTMLIFrameElement = class {};
-g.navigator = { userAgent: 'jsdom-free-test' };
+Object.defineProperty(g, 'navigator', {
+  value: { userAgent: 'jsdom-free-test' },
+  configurable: true,
+});
 
 import { act } from 'react';
 import React from 'react';
@@ -62,6 +65,8 @@ mockHlsClass.Events = {
   SUBTITLE_TRACKS_UPDATED: 'subtitleTracksUpdated',
   AUDIO_TRACKS_UPDATED: 'audioTracksUpdated',
   LEVEL_SWITCHED: 'levelSwitched',
+  FRAG_LOADED: 'fragLoaded',
+  FRAG_BUFFERED: 'fragBuffered',
   ERROR: 'error',
 };
 mockHlsClass.ErrorTypes = {
@@ -354,6 +359,89 @@ describe('useHls', () => {
       });
 
       expect(mockRecoverMediaError).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('initial level selection (480p startup)', () => {
+    const getHandler = (event: string) => {
+      const call = mockOn.mock.calls.find((c) => c[0] === event);
+      return call?.[1] as (e: string, d?: any) => void;
+    };
+
+    it('selects the highest level at or below 480p on MANIFEST_PARSED', async () => {
+      const video = createVideoElement();
+      await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      const hls = (mockHlsClass as any).mock.instances[0];
+      hls.levels = [
+        { height: 1080 },
+        { height: 720 },
+        { height: 480 },
+        { height: 360 },
+        { height: 240 },
+        { height: 144 },
+      ];
+
+      const onManifest = getHandler('manifestParsed');
+      act(() => {
+        onManifest('manifestParsed');
+      });
+
+      // Highest level at or below 480p is index 2 (480p).
+      expect(hls.currentLevel).toBe(2);
+    });
+
+    it('falls back to the lowest level when none is at or below 480p', async () => {
+      const video = createVideoElement();
+      await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      const hls = (mockHlsClass as any).mock.instances[0];
+      hls.levels = [{ height: 1080 }, { height: 720 }];
+
+      const onManifest = getHandler('manifestParsed');
+      act(() => {
+        onManifest('manifestParsed');
+      });
+
+      // No level <= 480 -> lowest available (last index).
+      expect(hls.currentLevel).toBe(1);
+    });
+
+    it('restores automatic ABR (currentLevel=-1) after the first buffered fragment', async () => {
+      const video = createVideoElement();
+      await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      const hls = (mockHlsClass as any).mock.instances[0];
+      hls.levels = [{ height: 1080 }, { height: 720 }, { height: 480 }];
+
+      const onManifest = getHandler('manifestParsed');
+      act(() => {
+        onManifest('manifestParsed');
+      });
+      expect(hls.currentLevel).toBe(2);
+
+      const onFragBuffered = getHandler('fragBuffered');
+      act(() => {
+        onFragBuffered('fragBuffered');
+      });
+
+      // After the first buffered fragment, ABR is restored.
+      expect(hls.currentLevel).toBe(-1);
     });
   });
 });

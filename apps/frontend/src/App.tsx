@@ -5,6 +5,7 @@ import { KuroShell } from './components/layout/KuroShell';
 import HomePage from './pages/HomePage';
 import WelcomePage from './pages/WelcomePage';
 import MoviesPage from './pages/MoviesPage';
+import MovieDetailPage from './pages/MovieDetailPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import SearchPage from './pages/SearchPage';
@@ -139,6 +140,7 @@ export default function App() {
         <Route path="/" element={<WelcomePage />} />
         <Route path="/anime" element={<HomePage />} />
         <Route path="/movies" element={<MoviesPage />} />
+        <Route path="/movies/:subjectId" element={<MovieDetailPage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/browse" element={<BrowsePage />} />
         <Route path="/seasonal" element={<SeasonalPage />} />

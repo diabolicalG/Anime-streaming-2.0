@@ -282,6 +282,57 @@ export default function AnimeDetailPage() {
       {/* ================= MOBILE: SINGLE COLUMN LAYOUT ================= */}
       {isCompact ? (
         <>
+          {/* Player - directly under the header, above the details grid */}
+          <section className="kuro-detail-player">
+            <div className="kuro-player-frame kuro-player-frame-mobile">
+              {sourceQuery.isLoading || sourceQuery.isFetching ? (
+                <div className="kuro-player-skeleton">
+                  <Loader2 size={32} className="kuro-spin" />
+                  <span>Loading episode {selectedEpisode}…</span>
+                </div>
+              ) : sourceQuery.isError || !sourceQuery.data?.length ? (
+                <div className="kuro-player-error">
+                  <AlertCircle size={32} />
+                  <span>Could not load video source.</span>
+                  <button className="kuro-button" onClick={() => void sourceQuery.refetch()}>Retry</button>
+                </div>
+              ) : (
+                <VideoPlayer
+                  source={currentSource}
+                  onSourceExpired={() => void sourceQuery.refetch()}
+                  onEnded={() => {
+                    if (selectedEpisode < totalEpisodes) handleEpisodeSelect(selectedEpisode + 1);
+                  }}
+                  onTimeUpdate={(time) => setCurrentTime(time)}
+                />
+              )}
+            </div>
+
+            {/* Player Controls */}
+            <div className="kuro-player-controls-mobile">
+              <button
+                className="kuro-player-control-btn"
+                onClick={() => handleEpisodeSelect(selectedEpisode - 1)}
+                disabled={selectedEpisode <= 1}
+              >
+                <ChevronLeft size={20} />
+              </button>
+              <button
+                className="kuro-player-control-btn"
+                onClick={() => handleEpisodeSelect(selectedEpisode + 1)}
+                disabled={selectedEpisode >= totalEpisodes}
+              >
+                <ChevronRight size={20} />
+              </button>
+              <button
+                className={`kuro-player-control-btn ${audioMode === 'dub' ? 'is-active' : ''}`}
+                onClick={toggleAudioMode}
+              >
+                {audioMode.toUpperCase()}
+              </button>
+            </div>
+          </section>
+
           {/* Poster with Score Overlay */}
           <div className="kuro-detail-poster">
             <img src={anime.coverImage?.large} alt={title} loading="eager" />
@@ -532,57 +583,6 @@ export default function AnimeDetailPage() {
               </div>
             </div>
           )}
-
-          {/* Player - positioned below all content on mobile, or at top if preferred */}
-          <section className="kuro-detail-player">
-            <div className="kuro-player-frame kuro-player-frame-mobile">
-              {sourceQuery.isLoading || sourceQuery.isFetching ? (
-                <div className="kuro-player-skeleton">
-                  <Loader2 size={32} className="kuro-spin" />
-                  <span>Loading episode {selectedEpisode}…</span>
-                </div>
-              ) : sourceQuery.isError || !sourceQuery.data?.length ? (
-                <div className="kuro-player-error">
-                  <AlertCircle size={32} />
-                  <span>Could not load video source.</span>
-                  <button className="kuro-button" onClick={() => void sourceQuery.refetch()}>Retry</button>
-                </div>
-              ) : (
-                <VideoPlayer
-                  source={currentSource}
-                  onSourceExpired={() => void sourceQuery.refetch()}
-                  onEnded={() => {
-                    if (selectedEpisode < totalEpisodes) handleEpisodeSelect(selectedEpisode + 1);
-                  }}
-                  onTimeUpdate={(time) => setCurrentTime(time)}
-                />
-              )}
-            </div>
-
-            {/* Player Controls */}
-            <div className="kuro-player-controls-mobile">
-              <button
-                className="kuro-player-control-btn"
-                onClick={() => handleEpisodeSelect(selectedEpisode - 1)}
-                disabled={selectedEpisode <= 1}
-              >
-                <ChevronLeft size={20} />
-              </button>
-              <button
-                className="kuro-player-control-btn"
-                onClick={() => handleEpisodeSelect(selectedEpisode + 1)}
-                disabled={selectedEpisode >= totalEpisodes}
-              >
-                <ChevronRight size={20} />
-              </button>
-              <button
-                className={`kuro-player-control-btn ${audioMode === 'dub' ? 'is-active' : ''}`}
-                onClick={toggleAudioMode}
-              >
-                {audioMode.toUpperCase()}
-              </button>
-            </div>
-          </section>
         </>
       ) : (
         <>

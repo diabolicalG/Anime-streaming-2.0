@@ -89,7 +89,6 @@ export default function WatchPage() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
 
   const [sources, setSourcesState] = useState<StreamSource[]>([]);
-  const [levels, setLevels] = useState<{ height: number; bitrate: number }[]>([]);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [jumpValue, setJumpValue] = useState('');
@@ -583,7 +582,6 @@ export default function WatchPage() {
                       durationRef.current = dur;
                       checkPrefetch();
                     }}
-                    onLevelsChange={setLevels}
                     onError={handlePlayerError}
                   />
                 </Suspense>
@@ -659,7 +657,7 @@ export default function WatchPage() {
                 />
               </div>
               <div className="kuro-selector-row">
-                <QualitySelector availableLevels={levels} />
+                <QualitySelector />
               </div>
               <div className="kuro-selector-row">
                 <SubtitleMenuMobile />
@@ -833,7 +831,6 @@ export default function WatchPage() {
                         durationRef.current = dur;
                         checkPrefetch();
                       }}
-                      onLevelsChange={setLevels}
                       onError={handlePlayerError}
                     />
                   </Suspense>
@@ -858,7 +855,7 @@ export default function WatchPage() {
 
               <section className="watch-controls">
                 <div className="watch-controls-row">
-                  <QualitySelector availableLevels={levels} />
+                  <QualitySelector />
                   <SubtitleMenu />
                 </div>
               </section>
