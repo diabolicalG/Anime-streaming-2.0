@@ -22,3 +22,5 @@ dist-ssr/
 .netlify
 .aider*
 apps/kuhi-api/.venv/
+__pycache__/
+Miruro API/

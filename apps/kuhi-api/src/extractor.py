@@ -1,7 +1,11 @@
-import httpx
+import json
 from fastapi import HTTPException
 from src.config import ANILIST_URL, iter_miruro_pipe_targets
 from src.parser import encode_pipe_request, decode_pipe_response, deep_translate
+from src.stealth_client import StealthSession
+
+# Global stealth session instance
+_stealth = StealthSession()
 
 
 async def anilist_query(query: str, variables: dict = None):
@@ -18,11 +22,20 @@ async def anilist_query(query: str, variables: dict = None):
         "Referer": "https://www.miruro.ru/",
     }
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        res = await client.post(ANILIST_URL, json=body, headers=headers)
-        if res.status_code != 200:
-            raise HTTPException(status_code=500, detail="anilist query failed")
-        return res.json().get("data", {})
+    result = await _stealth.fetch_with_escalation(
+        ANILIST_URL,
+        method="POST",
+        headers=headers,
+        json=body,
+    )
+    # result: {"status": int, "content": str, "headers": dict}
+    if result["status"] != 200:
+        raise HTTPException(status_code=500, detail="anilist query failed")
+    try:
+        data = json.loads(result["content"])
+        return data.get("data", {})
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=500, detail="anilist query failed")
 
 
 async def fetch_raw_episodes(anilist_id: int) -> dict:
@@ -35,18 +48,18 @@ async def fetch_raw_episodes(anilist_id: int) -> dict:
     }
     encoded_req = encode_pipe_request(payload)
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        last_status = None
-        for pipe_target, headers in iter_miruro_pipe_targets(encoded_req):
-            print(f"\n[KUHI API] executing pipe for raw episodes:", pipe_target)
-            try:
-                res = await client.get(pipe_target, headers=headers)
-                last_status = res.status_code
-                if res.status_code == 200:
-                    data = decode_pipe_response(res.text.strip())
-                    deep_translate(data)
-                    return data
-            except Exception as e:
-                print(f"[KUHI API] Failed to connect to {pipe_target}: {e}")
+    last_status = None
+    for pipe_target, headers in iter_miruro_pipe_targets(encoded_req):
+        print(f"\n[KUHI API] executing pipe for raw episodes:", pipe_target)
+        try:
+            result = await _stealth.fetch_with_escalation(pipe_target, headers=headers)
+            # result: {"status": int, "content": str, "headers": dict}
+            last_status = result["status"]
+            if result["status"] == 200:
+                data = decode_pipe_response(result["content"].strip())
+                deep_translate(data)
+                return data
+        except Exception as e:
+            print(f"[KUHI API] Failed to connect to {pipe_target}: {e}")
 
-        raise HTTPException(status_code=last_status or 502, detail="pipe request failed")
+    raise HTTPException(status_code=last_status or 502, detail="pipe request failed")

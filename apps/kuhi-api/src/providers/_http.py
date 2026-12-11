@@ -1,4 +1,10 @@
-import httpx
+import json
+from typing import Optional, Dict, Any
+
+from src.stealth_client import StealthSession
+
+# Global stealth session instance
+_stealth = StealthSession()
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -16,19 +22,22 @@ async def fetch_text(url: str, headers: dict | None = None, timeout: float = 20.
     h = dict(HTML_HEADERS)
     if headers:
         h.update(headers)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        res = await client.get(url, headers=h)
-    if res.status_code != 200:
-        raise RuntimeError(f"HTTP {res.status_code} fetching {url}")
-    return res.text
+    result = await _stealth.fetch_with_escalation(url, headers=h)
+    # result: {"status": int, "content": str, "headers": dict}
+    if result["status"] != 200:
+        raise RuntimeError(f"HTTP {result['status']} fetching {url}")
+    return result["content"]
 
 
 async def fetch_json(url: str, headers: dict | None = None, timeout: float = 20.0):
     h = {"User-Agent": UA, "Accept": "application/json"}
     if headers:
         h.update(headers)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        res = await client.get(url, headers=h)
-    if res.status_code != 200:
-        raise RuntimeError(f"HTTP {res.status_code} fetching {url}")
-    return res.json()
+    result = await _stealth.fetch_with_escalation(url, headers=h)
+    # result: {"status": int, "content": str, "headers": dict}
+    if result["status"] != 200:
+        raise RuntimeError(f"HTTP {result['status']} fetching {url}")
+    try:
+        return json.loads(result["content"])
+    except json.JSONDecodeError:
+        return {}

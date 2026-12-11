@@ -4,8 +4,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from src.endpoints import router
 from src.config import HEADERS
-import httpx
+from src.stealth_client import StealthSession
 import os
+
+_stealth = StealthSession()
 
 app = FastAPI(title="Kuhi API", version="2.0")
 
@@ -41,15 +43,15 @@ async def proxy_m3u8(url: str, referer: str):
     if not url:
         return Response(content='{"detail":"bad proxy url"}', status_code=400,
                         media_type="application/json")
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        h = HEADERS.copy()
-        h["Referer"] = referer
-        resp = await client.get(url, headers=h)
+    h = HEADERS.copy()
+    h["Referer"] = referer
+    result = await _stealth.fetch_with_escalation(url, headers=h)
+    # result: {"status": int, "content": str, "headers": dict}
+    content = result["content"]
 
-        content = resp.text
-        lines = []
-        from urllib.parse import quote, urljoin
-        for line in content.split('\n'):
+    lines = []
+    from urllib.parse import quote, urljoin
+    for line in content.split('\n'):
             stripped = line.strip()
             if stripped and not stripped.startswith('#'):
                 absolute_url = urljoin(url, stripped)
@@ -59,7 +61,7 @@ async def proxy_m3u8(url: str, referer: str):
                     line = f"/proxy_segment?url={quote(absolute_url, safe='')}&referer={quote(referer, safe='')}"
             lines.append(line)
 
-        return Response(content='\n'.join(lines), media_type="application/vnd.apple.mpegurl")
+    return Response(content="\n".join(lines), media_type="application/vnd.apple.mpegurl")
 
 
 @app.get("/proxy_segment")
@@ -68,11 +70,11 @@ async def proxy_segment(url: str, referer: str):
     if not url:
         return Response(content='{"detail":"bad proxy url"}', status_code=400,
                         media_type="application/json")
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        h = HEADERS.copy()
-        h["Referer"] = referer
-        resp = await client.get(url, headers=h)
-        return Response(content=resp.content, media_type="video/mp2t")
+    h = HEADERS.copy()
+    h["Referer"] = referer
+    result = await _stealth.fetch_with_escalation(url, headers=h)
+    # result: {"status": int, "content": str, "headers": dict}
+    return Response(content=result["content"], media_type="video/mp2t")
 
 
 @app.get("/", response_class=HTMLResponse)

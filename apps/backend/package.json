@@ -7,17 +7,18 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "dev:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
-    "dev:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8000",
-    "dev:server": "tsx watch src/index.ts",
-    "dev:node": "concurrently -n ax,ku,be -c magenta,cyan,green \"npm run dev:anivexa\" \"npm run dev:kuhi\" \"npm run dev:server\"",
-    "dev:moviebox": "cd ../../moviebox-mobile-api && PORT=8001 ./venv/bin/python moviebox_api_server.py",
-    "dev": "concurrently -n \"node,moviebox\" -c \"blue,magenta\" \"npm run dev:node\" \"npm run dev:moviebox\"",
-
+    "dev:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn src.main:app --host 0.0.0.0 --port 8000",
+    "dev:miruro": "cd ../../Miruro API && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8001",
+    "dev:moviebox": "cd ../../moviebox-mobile-api && ./venv/bin/python -m uvicorn moviebox_api_server:app --host 0.0.0.0 --port 8002",
+    "dev:server": "NODE_NO_WARNINGS=1 tsx watch src/index.ts",
+    "dev:setup": "bash ../../start_all_services.sh",
+    "dev": "npm run dev:setup && npm run dev:server",
     "start:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",
-    "start:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8000",
-    "start:server": "node dist/index.js",
-    "start": "concurrently -n ax,ku,be -c magenta,cyan,green \"npm run start:anivexa\" \"npm run start:kuhi\" \"npm run start:server\"",
-
+    "start:kuhi": "cd ../kuhi-api && ./.venv/bin/python3 -m uvicorn src.main:app --host 0.0.0.0 --port 8000",
+    "start:miruro": "cd ../../Miruro API && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8001",
+    "start:moviebox": "cd ../../moviebox-mobile-api && ./venv/bin/python -m uvicorn moviebox_api_server:app --host 0.0.0.0 --port 8002",
+    "start:server": "NODE_NO_WARNINGS=1 node dist/index.js",
+    "start": "concurrently -n ax,ku,mr,mb,be -c magenta,cyan,yellow,green,blue \"npm run start:anivexa\" \"npm run start:kuhi\" \"npm run start:miruro\" \"npm run start:moviebox\" \"npm run start:server\"",
     "build": "tsc && tsc-alias"
   },
   "dependencies": {
@@ -37,7 +38,8 @@
     "jsonwebtoken": "^9.0.2",
     "opossum": "^10.0.0",
     "wreq-js": "^3.2.0",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "punycode": "^1.4.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.6.0",

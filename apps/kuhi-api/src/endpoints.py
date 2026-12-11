@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Query, HTTPException
 from typing import Optional
-import httpx
 import base64
 
 from src.queries import MEDIA_LIST_FIELDS, MEDIA_FULL_FIELDS
 from src.parser import proxy_deep_images, inject_source_slugs, encode_pipe_request, decode_pipe_response
 from src.extractor import anilist_query, fetch_raw_episodes
 from src.config import iter_miruro_pipe_targets
+from src.stealth_client import StealthSession
+
+_stealth = StealthSession()
 from src.providers import _race as provider_race
 
 router = APIRouter()
