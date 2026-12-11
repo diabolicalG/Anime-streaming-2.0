@@ -4,7 +4,6 @@ import math
 import re
 from urllib.parse import quote
 
-import httpx
 
 from src.providers import _cache
 from src.providers._http import UA, fetch_text
@@ -87,15 +86,15 @@ async def _request(url, *, method="GET", headers=None, json_body=None, cookies=N
         h.update(headers)
     if cookies:
         h["Cookie"] = _cookie_header(cookies)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        if method == "POST":
-            res = await client.post(url, headers=h, json=json_body)
-        else:
-            res = await client.get(url, headers=h)
-    text = res.text
-    if res.status_code != 200:
-        raise RuntimeError(f"AniZone HTTP {res.status_code}: {url}")
-    return {"text": text, "cookies": _response_cookies(res)}
+    if method.upper() == "POST":
+        result = await _stealth.fetch_with_escalation(url, method="POST", headers=h, json=json_body)
+    else:
+        result = await _stealth.fetch_with_escalation(url, headers=h)
+    # result: {"status": int, "content": str, "headers": dict}
+    text = result["content"]
+    if result["status"] != 200:
+        raise RuntimeError(f"AniZone HTTP {result['status']}: {url}")
+    return {"text": text, "cookies": _response_cookies_from_headers(result["headers"])}
 
 
 async def _fetch_page(path) -> dict:

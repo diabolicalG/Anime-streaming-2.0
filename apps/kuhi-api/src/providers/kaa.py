@@ -1,10 +1,13 @@
 import asyncio
 import re
+import json
 
-import httpx
 
 from src.providers import _cache
 from src.providers._http import UA, fetch_json
+from src.stealth_client import StealthSession
+
+_stealth = StealthSession()
 from src.providers._match import build_titles, dice_coeff, episode_meta, expected_count
 from src.providers._media import build_ctx
 
@@ -17,13 +20,19 @@ _JSON_HEADERS = {"User-Agent": UA, "Accept": "application/json"}
 
 async def kaa_search(query: str) -> list:
 
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        res = await client.post(f"{BASE}/api/fsearch",
-                                headers={**_JSON_HEADERS, "Content-Type": "application/json"},
-                                json={"page": 1, "query": query})
-    if res.status_code != 200:
-        raise RuntimeError(f"kaa fsearch HTTP {res.status_code}")
-    data = res.json()
+    result = await _stealth.fetch_with_escalation(
+        f"{BASE}/api/fsearch",
+        method="POST",
+        headers={**_JSON_HEADERS, "Content-Type": "application/json"},
+        json={"page": 1, "query": query},
+    )
+    # result: {"status": int, "content": str, "headers": dict}
+    if result["status"] != 200:
+        raise RuntimeError(f"kaa fsearch HTTP {result['status']}")
+    try:
+        data = json.loads(result["content"])
+    except json.JSONDecodeError:
+        return []
     result = data.get("result") if isinstance(data, dict) else None
     return result if isinstance(result, list) else []
 

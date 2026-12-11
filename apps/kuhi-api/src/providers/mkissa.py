@@ -8,7 +8,6 @@ import time
 import unicodedata
 from urllib.parse import quote, urljoin, urlparse
 
-import httpx
 
 from src.providers import _cache
 from src.providers._http import UA, fetch_json, fetch_text
@@ -137,37 +136,38 @@ def api_headers(build_id: str, extra=None):
 
 
 async def _session_get_text(url, headers=None, timeout=FETCH_TIMEOUT):
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        res = await client.get(url, headers=browser_headers(headers or {}))
-    store_cookies(res.headers)
-    if res.status_code != 200:
-        raise RuntimeError(f"Fetch {res.status_code}: {url}")
-    return res.text
+    result = await _stealth.fetch_with_escalation(url, headers=browser_headers(headers or {}))
+    # result: {"status": int, "content": str, "headers": dict}
+    store_cookies(result["headers"])
+    if result["status"] != 200:
+        raise RuntimeError(f"Fetch {result['status']}: {url}")
+    return result["content"]
 
 
 async def _api_request(method, url, headers=None, json_body=None, timeout=FETCH_TIMEOUT):
     merged = browser_headers(headers or {})
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        if method == "POST":
-            res = await client.post(url, headers=merged, json=json_body)
-        else:
-            res = await client.get(url, headers=merged)
-    store_cookies(res.headers)
-    return res
+    if method.upper() == "POST":
+        result = await _stealth.fetch_with_escalation(url, method="POST", headers=merged, json=json_body)
+    else:
+        result = await _stealth.fetch_with_escalation(url, headers=merged)
+    # result: {"status": int, "content": str, "headers": dict}
+    store_cookies(result["headers"])
+    # Return a simple response-like object
+    return type("Response", (), {"status_code": result["status"], "text": result["content"], "headers": result["headers"]})()
 
 
 async def _raw_get(url, headers=None, timeout=EXTRACT_TIMEOUT):
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        res = await client.get(url, headers=headers or {})
-    store_cookies(res.headers)
-    return res
+    result = await _stealth.fetch_with_escalation(url, headers=headers or {})
+    # result: {"status": int, "content": str, "headers": dict}
+    store_cookies(result["headers"])
+    return type("Response", (), {"status_code": result["status"], "text": result["content"], "headers": result["headers"]})()
 
 
 async def _raw_post(url, payload, headers=None, timeout=EXTRACT_TIMEOUT):
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        res = await client.post(url, headers=headers or {}, json=payload)
-    store_cookies(res.headers)
-    return res
+    result = await _stealth.fetch_with_escalation(url, method="POST", headers=headers or {}, json=payload)
+    # result: {"status": int, "content": str, "headers": dict}
+    store_cookies(result["headers"])
+    return type("Response", (), {"status_code": result["status"], "text": result["content"], "headers": result["headers"]})()
 
 
 def find_balanced_block(text: str, start: int) -> int:

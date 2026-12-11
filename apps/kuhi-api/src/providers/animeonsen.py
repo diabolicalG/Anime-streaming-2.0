@@ -1,9 +1,9 @@
 import asyncio
 import base64
 import re
+import json
 from urllib.parse import quote, unquote, urlparse
 
-import httpx
 
 from src.providers import _cache
 
@@ -71,20 +71,22 @@ def _origin(value: str) -> str:
 
 
 async def _create_session() -> dict:
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        res = await client.get(f"{SITE}/", headers={
-            "User-Agent": UA,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
-        })
-    if res.status_code != 200:
-        raise RuntimeError(f"AnimeOnsen homepage HTTP {res.status_code}")
-    html = res.text
+    result = await _stealth.fetch_with_escalation(f"{SITE}/", headers={
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    })
+    # result: {"status": int, "content": str, "headers": dict}
+    if result["status"] != 200:
+        raise RuntimeError(f"AnimeOnsen homepage HTTP {result['status']}")
+    html = result["content"]
     try:
-        raw_cookies = res.headers.get_list("set-cookie")
+        raw_cookies = result["headers"].get("set-cookie", [])
+        if isinstance(raw_cookies, str):
+            raw_cookies = [raw_cookies]
     except Exception:
         raw_cookies = []
-    cookie = _session_cookie(raw_cookies) or _session_cookie([res.cookies.get("ao.session") or ""])
+    cookie = _session_cookie(raw_cookies) or _session_cookie([""])
     api_origin = _meta_content(html, "ao-api-origin")
     search_origin = _meta_content(html, "ao-search-origin")
     search_token = _meta_content(html, "ao-search-token")
@@ -108,29 +110,29 @@ async def _get_session(force: bool = False) -> dict:
 
 async def _api_json(path: str, retry: bool = True):
     current = await _get_session()
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        res = await client.get(f"{current['apiOrigin']}{path}", headers={
-            "Authorization": f"Bearer {current['token']}",
-            "Accept": "application/json, text/plain, */*",
-            "Origin": SITE,
-            "Referer": f"{SITE}/",
-            "User-Agent": UA,
-        })
-    if res.status_code in (401, 403) and retry:
+    result = await _stealth.fetch_with_escalation(f"{current['apiOrigin']}{path}", headers={
+        "Authorization": f"Bearer {current['token']}",
+        "Accept": "application/json, text/plain, */*",
+        "Origin": SITE,
+        "Referer": f"{SITE}/",
+        "User-Agent": UA,
+    })
+    # result: {"status": int, "content": str, "headers": dict}
+    if result["status"] in (401, 403) and retry:
         await _get_session(True)
         return await _api_json(path, False)
-    if res.status_code != 200:
-        raise RuntimeError(f"AnimeOnsen {path} HTTP {res.status_code}")
+    if result["status"] != 200:
+        raise RuntimeError(f"AnimeOnsen {path} HTTP {result['status']}")
     try:
-        return res.json()
+        return json.loads(result["content"])
     except Exception:
         raise RuntimeError(f"AnimeOnsen {path} returned invalid JSON")
 
 
 async def _search(query: str, retry: bool = True) -> list:
     current = await _get_session()
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        res = await client.post(f"{current['searchOrigin']}/multi-search",
+    result = await _stealth.fetch_with_escalation(f"{current['searchOrigin']}/multi-search",
+                                method="POST",
                                 headers={
                                     "Authorization": f"Bearer {current['searchToken']}",
                                     "Accept": "application/json",
@@ -140,10 +142,10 @@ async def _search(query: str, retry: bool = True) -> list:
                                 },
                                 json={"queries": [{"indexUid": "content", "q": query,
                                                    "limit": 20}]})
-    if res.status_code in (401, 403) and retry:
+    if result["status"] in (401, 403) and retry:
         await _get_session(True)
         return await _search(query, False)
-    if res.status_code != 200:
+    if result["status"] != 200:
         raise RuntimeError(f"AnimeOnsen search: {query} HTTP {res.status_code}")
     try:
         data = res.json()
