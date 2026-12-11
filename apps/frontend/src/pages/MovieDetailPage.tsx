@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Star, Clock, Calendar, Film, Layers, Lock, Info } from 'lucide-react';
+import { Star, Clock, Calendar, Film, Layers, Lock } from 'lucide-react';
 import { movieboxApi } from '../services/moviebox';
 import {
   isCollectionLike,
@@ -14,6 +14,7 @@ import { MovieArtwork } from '../components/moviebox/MovieArtwork';
 import { MovieCard } from '../components/moviebox/MovieCard';
 import { MovieGridSkeleton } from '../components/moviebox/MovieSkeleton';
 import { MovieEmptyState, MovieErrorState } from '../components/moviebox/MovieStates';
+import { MovieBoxPlayer } from '../components/moviebox/MovieBoxPlayer';
 
 export default function MovieDetailPage() {
   const { subjectId = '' } = useParams<{ subjectId: string }>();
@@ -97,7 +98,13 @@ function DetailBody({
             ) : null}
           </div>
           <div className="kuro-hero-actions">
-            <PlaybackUnavailable />
+            <MovieBoxPlayer
+              streamUrl={detail.streamUrl || null}
+              title={detail.title}
+              cover={detail.cover}
+              onError={(err) => console.error('MovieBox playback error:', err)}
+              onEnded={() => console.log('MovieBox playback ended')}
+            />
           </div>
         </div>
       </div>
@@ -182,29 +189,6 @@ function DetailBody({
         </section>
       ) : null}
     </>
-  );
-}
-
-function PlaybackUnavailable() {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-      <button
-        type="button"
-        className="kuro-button"
-        disabled
-        style={{ opacity: 0.6, cursor: 'not-allowed' }}
-        title="Playback requires an authorized source; no licensed stream is available."
-      >
-        <Lock size={16} /> Playback unavailable
-      </button>
-      <button
-        type="button"
-        className="kuro-button"
-        style={{ fontSize: 11, padding: '0 12px' }}
-      >
-        <Info size={12} /> Learn more
-      </button>
-    </div>
   );
 }
 
