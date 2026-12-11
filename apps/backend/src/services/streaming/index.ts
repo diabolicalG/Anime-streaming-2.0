@@ -140,7 +140,7 @@ class ProviderRegistry {
     if (isPotentialAniListId) {
       const anilistId = parseInt(providerId, 10);
       const resolved = await mappingService.resolveProviderId(anilistId);
-      if (resolved) {
+      if (resolved && resolved.providerId !== providerId) {
         return this.getAnimeInfoWithFallback(resolved.providerId);
       }
     }
