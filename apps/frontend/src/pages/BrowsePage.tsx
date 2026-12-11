@@ -1,10 +1,13 @@
-import React from 'react';
+import { useEffect, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { SlidersHorizontal } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { SlidersHorizontal, X } from 'lucide-react';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia, MediaStatus, MediaFormat } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
-import { CardGridSkeleton } from '../components/ui/Skeleton';
+import { PageSkeleton } from '../components/ui/PageSkeleton';
+import { PageEmpty } from '../components/ui/PageEmpty';
+import { PageError } from '../components/ui/PageError';
 
 const GENRES = [
   'Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mystery',
@@ -19,14 +22,41 @@ const FORMAT_OPTIONS: MediaFormat[] = [
   'TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC',
 ];
 
+const EMPTY_FILTERS = { genre: '', status: '', format: '', season: '', year: '' };
+
+function parseFilters(params: URLSearchParams) {
+  return {
+    genre: params.get('genre') ?? '',
+    status: params.get('status') ?? '',
+    format: params.get('format') ?? '',
+    season: params.get('season') ?? '',
+    year: params.get('year') ?? '',
+  };
+}
+
 export default function BrowsePage() {
-  const [filters, setFilters] = React.useState({
-    genre: '',
-    status: '',
-    format: '',
-    season: '',
-    year: '',
-  });
+  const [params, setParams] = useSearchParams();
+  const [collapsed, setCollapsed] = useState(false);
+  const initialFilters = parseFilters(params);
+
+  const [filters, setFilters] = useState<{
+    genre: string;
+    status: string;
+    format: string;
+    season: string;
+    year: string;
+  }>(initialFilters);
+
+  // Sync filters to URL whenever they change
+  useEffect(() => {
+    const next = new URLSearchParams(params);
+    if (filters.genre) next.set('genre', filters.genre); else next.delete('genre');
+    if (filters.status) next.set('status', filters.status); else next.delete('status');
+    if (filters.format) next.set('format', filters.format); else next.delete('format');
+    if (filters.season) next.set('season', filters.season); else next.delete('season');
+    if (filters.year) next.set('year', filters.year); else next.delete('year');
+    setParams(next, { replace: true });
+  }, [filters, params, setParams]);
 
   const query = useInfiniteQuery({
     queryKey: ['kuro-browse', filters],
@@ -47,14 +77,29 @@ export default function BrowsePage() {
   });
 
   const items = query.data?.pages.flatMap((page) => page.media) ?? [];
-  const reset = () =>
-    setFilters({ genre: '', status: '', format: '', season: '', year: '' });
+
+  const removeFilter = (key: string) => {
+    setFilters((prev) => ({ ...prev, [key]: '' }));
+  };
+
+  const reset = () => {
+    setFilters(EMPTY_FILTERS);
+    setParams(new URLSearchParams(), { replace: true });
+  };
+
+  const activeFilters = [
+    filters.genre && { label: 'Genre', value: filters.genre, key: 'genre' },
+    filters.status && { label: 'Status', value: filters.status.replace(/_/g, ' '), key: 'status' },
+    filters.format && { label: 'Format', value: filters.format, key: 'format' },
+    filters.season && { label: 'Season', value: filters.season, key: 'season' },
+    filters.year && { label: 'Year', value: filters.year, key: 'year' },
+  ].filter(Boolean) as { label: string; value: string; key: string }[];
 
   return (
     <div className="kuro-container kuro-page">
       <div className="kuro-page-head">
         <div className="kuro-eyebrow">DISCOVER</div>
-        <h1 className="kuro-page-title">Browse & Discovery</h1>
+        <h1 className="kuro-page-title">Browse &amp; Discovery</h1>
         <p className="kuro-page-copy">
           Editorial lanes meet powerful filters. Active filters, loading grids,
           no-match recovery, and end-of-results share one visual grammar.
@@ -76,85 +121,111 @@ export default function BrowsePage() {
                 </button>
               )
             )}
+            <button
+              className="kuro-small-button"
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+            >
+              <SlidersHorizontal size={13} /> Filters
+              {collapsed ? '' : ' ▲'}
+            </button>
           </div>
-          <button className="kuro-small-button" type="button">
-            <SlidersHorizontal size={13} /> Filters
-          </button>
+
+          {!collapsed && (
+            <div className="kuro-filter-grid">
+              <select
+                className="kuro-field-input"
+                aria-label="Genre"
+                value={filters.genre}
+                onChange={(e) => setFilters({ ...filters, genre: e.target.value })}
+              >
+                <option value="">All genres</option>
+                {GENRES.map((genre) => (
+                  <option key={genre}>{genre}</option>
+                ))}
+              </select>
+              <select
+                className="kuro-field-input"
+                aria-label="Status"
+                value={filters.status}
+                onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+              >
+                <option value="">Status</option>
+                {STATUS_OPTIONS.map((status) => (
+                  <option key={status}>{status.replace(/_/g, ' ')}</option>
+                ))}
+              </select>
+              <select
+                className="kuro-field-input"
+                aria-label="Format"
+                value={filters.format}
+                onChange={(e) => setFilters({ ...filters, format: e.target.value })}
+              >
+                <option value="">Format</option>
+                {FORMAT_OPTIONS.map((format) => (
+                  <option key={format}>{format}</option>
+                ))}
+              </select>
+              <select
+                className="kuro-field-input"
+                aria-label="Season"
+                value={filters.season}
+                onChange={(e) => setFilters({ ...filters, season: e.target.value })}
+              >
+                <option value="">Season</option>
+                {['WINTER', 'SPRING', 'SUMMER', 'FALL'].map((season) => (
+                  <option key={season}>{season}</option>
+                ))}
+              </select>
+              <input
+                className="kuro-field-input"
+                aria-label="Year"
+                inputMode="numeric"
+                placeholder="Year"
+                value={filters.year}
+                onChange={(e) => setFilters({ ...filters, year: e.target.value })}
+              />
+            </div>
+          )}
         </div>
-        <div className="kuro-filter-grid">
-          <select
-            className="kuro-field-input"
-            aria-label="Genre"
-            value={filters.genre}
-            onChange={(e) => setFilters({ ...filters, genre: e.target.value })}
-          >
-            <option value="">All genres</option>
-            {GENRES.map((genre) => (
-              <option key={genre}>{genre}</option>
+
+        {activeFilters.length > 0 && (
+          <div className="kuro-chip-row">
+            <span className="kuro-chip-row-label">Applied:</span>
+            {activeFilters.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                className="kuro-chip is-active"
+                onClick={() => removeFilter(f.key)}
+              >
+                {f.label}: {f.value}
+                <X size={10} className="ml-1" />
+              </button>
             ))}
-          </select>
-          <select
-            className="kuro-field-input"
-            aria-label="Status"
-            value={filters.status}
-            onChange={(e) => setFilters({ ...filters, status: e.target.value })}
-          >
-            <option value="">Status</option>
-            {STATUS_OPTIONS.map((status) => (
-              <option key={status}>{status.replace(/_/g, ' ')}</option>
-            ))}
-          </select>
-          <select
-            className="kuro-field-input"
-            aria-label="Format"
-            value={filters.format}
-            onChange={(e) => setFilters({ ...filters, format: e.target.value })}
-          >
-            <option value="">Format</option>
-            {FORMAT_OPTIONS.map((format) => (
-              <option key={format}>{format}</option>
-            ))}
-          </select>
-          <select
-            className="kuro-field-input"
-            aria-label="Season"
-            value={filters.season}
-            onChange={(e) => setFilters({ ...filters, season: e.target.value })}
-          >
-            <option value="">Season</option>
-            {['WINTER', 'SPRING', 'SUMMER', 'FALL'].map((season) => (
-              <option key={season}>{season}</option>
-            ))}
-          </select>
-          <input
-            className="kuro-field-input"
-            aria-label="Year"
-            inputMode="numeric"
-            placeholder="Year"
-            value={filters.year}
-            onChange={(e) => setFilters({ ...filters, year: e.target.value })}
-          />
-        </div>
+            <button type="button" className="kuro-chip" onClick={reset}>
+              Clear all
+            </button>
+          </div>
+        )}
       </section>
 
       <section className="kuro-section">
         {query.isLoading ? (
-          <CardGridSkeleton count={12} />
+          <PageSkeleton count={12} />
         ) : (
           <>
             {query.isError && (
-              <div className="kuro-panel">
-                <p className="kuro-page-copy" style={{ margin: 0 }}>
-                  Unable to load results. Retry without losing your filters.
-                </p>
-              </div>
+              <PageError
+                message="Unable to load results. Retry without losing your filters."
+                retry={() => query.refetch()}
+              />
             )}
             {!query.isLoading && items.length === 0 && (
-              <div className="kuro-panel">
-                <p className="kuro-page-copy" style={{ margin: 0 }}>
-                  No matches. Clear a filter or try a broader genre.
-                </p>
-              </div>
+              <PageEmpty
+                message="No matches. Clear a filter or try a broader genre."
+                retry={reset}
+              />
             )}
             <div className="kuro-card-grid">
               {items.map((anime: AniListMedia) => (

@@ -1625,6 +1625,7 @@
   .kuro-cover { width: 100%; border-radius: var(--kuro-radius-panel); border: 1px solid var(--kuro-border); }
   .kuro-detail h1 { margin: 0; font-size: clamp(32px, 4vw, 54px); letter-spacing: -.04em; }
   .kuro-chip-row { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0; }
+  .kuro-chip-row-label { font-size: 11px; color: var(--kuro-muted); margin-top: 2px; }
   .kuro-chip { padding: 6px 9px; border: 1px solid var(--kuro-border); border-radius: 999px; color: var(--kuro-muted); font-size: 10px; }
   .kuro-episode-grid { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); gap: 7px; }
 
@@ -2902,4 +2903,15 @@ video:-webkit-full-screen::-webkit-media-text-track-container {
   font-size: 12px;
   color: var(--kuro-muted);
   text-align: center;
+}
+
+/* Focus-visible ring for all card action buttons */
+.kuro-button:focus-visible,
+.kuro-small-button:focus-visible,
+.kuro-filter:focus-visible,
+.kuro-card-actions button:focus-visible,
+.kuro-hero-dot:focus-visible,
+.kuro-card .kuro-button:focus-visible {
+  outline: 2px solid var(--kuro-accent);
+  outline-offset: 2px;
 }

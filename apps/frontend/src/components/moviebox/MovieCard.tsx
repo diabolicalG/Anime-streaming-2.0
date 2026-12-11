@@ -5,6 +5,12 @@ import {
   type MovieboxItem,
 } from '../../types/moviebox';
 import { MovieArtwork } from './MovieArtwork';
+import {
+  CardArt,
+  CardBody,
+  CardBadge,
+  CardScore,
+} from '../ui/CardParts';
 
 interface MovieCardProps {
   item: MovieboxItem;
@@ -25,28 +31,28 @@ export function MovieCard({ item, compact = false }: MovieCardProps) {
   return (
     <article className={compact ? 'kuro-card kuro-card-compact' : 'kuro-card'}>
       <Link to={`/movies/${encodeURIComponent(item.subjectId)}`} className="block">
-        <div className="kuro-card-art">
+        <CardArt
+          alt={item.title}
+          loading="lazy"
+          badge={<CardBadge>{label}</CardBadge>}
+          score={hasScore ? <CardScore><Star size={10} fill="currentColor" /> {item.score}</CardScore> : null}
+        >
           <MovieArtwork item={item} />
-          <div className="kuro-card-scrim" />
-          <span className="kuro-card-badge">{label}</span>
-          {hasScore ? (
-            <span className="kuro-card-score">
-              <Star size={10} fill="currentColor" /> {item.score}
-            </span>
-          ) : null}
-        </div>
-        <div className="kuro-card-body">
-          <h3>{item.title}</h3>
-          <p>
-            {item.releaseTime || '—'}
-            {item.runtime ? (
-              <>
-                {' · '}
-                <Clock size={10} /> {item.runtime}
-              </>
-            ) : null}
-          </p>
-        </div>
+        </CardArt>
+        <CardBody
+          title={item.title}
+          subtitle={
+            <>
+              {item.releaseTime || '—'}
+              {item.runtime ? (
+                <>
+                  {' · '}
+                  <Clock size={10} /> {item.runtime}
+                </>
+              ) : null}
+            </>
+          }
+        />
       </Link>
     </article>
   );

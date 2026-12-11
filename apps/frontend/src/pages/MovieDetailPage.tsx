@@ -5,6 +5,7 @@ import { Star, Clock, Calendar, Film, Layers, Lock } from 'lucide-react';
 import { movieboxApi } from '../services/moviebox';
 import {
   isCollectionLike,
+  isPlayable,
   isSeries,
   type MovieboxDetail,
   type MovieboxItem,
@@ -98,13 +99,15 @@ function DetailBody({
             ) : null}
           </div>
           <div className="kuro-hero-actions">
-            <MovieBoxPlayer
-              streamUrl={detail.streamUrl || null}
-              title={detail.title}
-              cover={detail.cover}
-              onError={(err) => console.error('MovieBox playback error:', err)}
-              onEnded={() => console.log('MovieBox playback ended')}
-            />
+            {isPlayable(detail) && (
+              <MovieBoxPlayer
+                streamUrl={detail.streamUrl || null}
+                title={detail.title}
+                cover={detail.cover}
+                onError={(err) => console.error('MovieBox playback error:', err)}
+                onEnded={() => console.log('MovieBox playback ended')}
+              />
+            )}
           </div>
         </div>
       </div>

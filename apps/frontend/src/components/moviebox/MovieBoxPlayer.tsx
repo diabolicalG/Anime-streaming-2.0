@@ -212,18 +212,20 @@ export function MovieBoxPlayer({
         </div>
       )}
 
-      {!isPlaying && !isBuffering && streamUrl && (
+      {!isPlaying && !isBuffering && (
         <button
           type="button"
           data-testid="central-play-button"
+          disabled={!streamUrl}
           onClick={(e) => {
             e.stopPropagation();
             void togglePlay();
           }}
           aria-label="Play"
-          className="absolute left-1/2 top-1/2 z-30 flex h-24 w-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-2xl transition-opacity"
+          className={`absolute left-1/2 top-1/2 z-30 flex h-24 w-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-2xl transition-opacity flex-col gap-1 ${!streamUrl ? 'opacity-50 cursor-not-allowed' : ''}`}
         >
           <Play size={ICON_SIZE} fill="currentColor" />
+          <span className="text-[10px] font-semibold">Play</span>
         </button>
       )}
 

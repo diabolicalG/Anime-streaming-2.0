@@ -1,32 +1,51 @@
 import { useState } from 'react';
-import { Play, Plus, Check } from 'lucide-react';
+import { Play, Plus, BookmarkCheck } from 'lucide-react';
 import type { AniListMedia } from '../../types/streaming';
 import { api } from '../../services/api';
+import {
+  CardArt,
+  CardBadge,
+  CardScore,
+} from './CardParts';
 
 export function AnimeCard({ anime, compact = false, hero = false }: { anime: AniListMedia; compact?: boolean; hero?: boolean }) {
   const [saved, setSaved] = useState(false);
+  const [revertTimer, setRevertTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearRevertTimer = () => {
+    if (revertTimer) {
+      clearTimeout(revertTimer);
+      setRevertTimer(null);
+    }
+  };
 
   const addToList = async () => {
+    clearRevertTimer();
+    setSaved(true);
     try {
       await api.post('/api/user/watchlist', { animeId: anime.id, status: 'PLANNING' });
-      setSaved(true);
     } catch {
-      setSaved(false);
+      setRevertTimer(setTimeout(() => setSaved(false), 2000));
     }
   };
 
   const title = anime.title.english || anime.title.romaji || anime.title.userPreferred;
 
+  const scoreBadge = anime.averageScore
+    ? `★ ${(anime.averageScore / 10).toFixed(1)}`
+    : null;
+
   if (hero) {
     return (
       <article className="kuro-card kuro-card-hero">
         <a href={'/anime/' + anime.id} className="block">
-          <div className="kuro-card-art">
-            <img src={anime.coverImage?.extraLarge || anime.coverImage?.large || anime.coverImage?.medium} alt={title} loading="eager" />
-            <div className="kuro-card-scrim" />
-            <span className="kuro-card-badge">{anime.format}</span>
-            {anime.averageScore ? <span className="kuro-card-score">★ {(anime.averageScore / 10).toFixed(1)}</span> : null}
-          </div>
+          <CardArt
+            src={anime.coverImage?.extraLarge || anime.coverImage?.large || anime.coverImage?.medium}
+            alt={title}
+            loading="eager"
+            badge={<CardBadge>{anime.format}</CardBadge>}
+            score={scoreBadge ? <CardScore>{scoreBadge}</CardScore> : null}
+          />
           <div className="kuro-card-body kuro-card-body-hero">
             <div className="kuro-hero-meta">
               <span>{anime.status.replace(/_/g, ' ')}</span>
@@ -41,8 +60,14 @@ export function AnimeCard({ anime, compact = false, hero = false }: { anime: Ani
         </a>
         <div className="kuro-card-actions kuro-card-actions-hero">
           <a href={'/watch/' + anime.id + '/1'} className="kuro-small-button kuro-small-button-primary"><Play size={14} fill="currentColor" /> Watch Now</a>
-          <button type="button" className="kuro-small-button" onClick={() => void addToList()} aria-pressed={saved}>
-            {saved ? <Check size={14} /> : <Plus size={14} />} {saved ? 'Saved' : 'My List'}
+          <button
+            type="button"
+            className="kuro-small-button"
+            onClick={() => void addToList()}
+            aria-pressed={saved}
+          >
+            {saved ? <BookmarkCheck size={14} /> : <Plus size={14} />}
+            {saved ? 'In My List' : 'My List'}
           </button>
         </div>
       </article>
@@ -52,12 +77,14 @@ export function AnimeCard({ anime, compact = false, hero = false }: { anime: Ani
   return (
     <article className={compact ? 'kuro-card kuro-card-compact' : 'kuro-card'}>
       <a href={'/anime/' + anime.id} className="block">
-        <div className="kuro-card-art">
-          <img src={anime.coverImage?.large || anime.coverImage?.medium} alt={title} loading="lazy" />
-          <div className="kuro-card-scrim" />
-          <span className="kuro-card-badge">{anime.format}</span>
-          {anime.averageScore ? <span className="kuro-card-score">★ {(anime.averageScore / 10).toFixed(1)}</span> : null}
-        </div>
+        <CardArt
+          src={anime.coverImage?.large || anime.coverImage?.medium}
+          alt={title}
+          loading="lazy"
+          onError={() => {}}
+          badge={<CardBadge>{anime.format}</CardBadge>}
+          score={scoreBadge ? <CardScore>{scoreBadge}</CardScore> : null}
+        />
         <div className="kuro-card-body">
           <h3>{title}</h3>
           <p>{anime.episodes ?? '—'} episodes · {anime.status.replace(/_/g, ' ')}</p>
@@ -66,8 +93,14 @@ export function AnimeCard({ anime, compact = false, hero = false }: { anime: Ani
       {!compact && (
         <div className="kuro-card-actions">
           <a href={'/watch/' + anime.id + '/1'} className="kuro-small-button kuro-small-button-primary"><Play size={13} fill="currentColor" /> Play</a>
-          <button type="button" className="kuro-small-button" onClick={() => void addToList()} aria-pressed={saved}>
-            {saved ? <Check size={14} /> : <Plus size={14} />} {saved ? 'Saved' : 'My List'}
+          <button
+            type="button"
+            className="kuro-small-button"
+            onClick={() => void addToList()}
+            aria-pressed={saved}
+          >
+            {saved ? <BookmarkCheck size={14} /> : <Plus size={14} />}
+            {saved ? 'In My List' : 'My List'}
           </button>
         </div>
       )}

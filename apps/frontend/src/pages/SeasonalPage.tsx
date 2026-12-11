@@ -3,7 +3,9 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
-import { CardGridSkeleton } from '../components/ui/Skeleton';
+import { PageSkeleton } from '../components/ui/PageSkeleton';
+import { PageEmpty } from '../components/ui/PageEmpty';
+import { PageError } from '../components/ui/PageError';
 
 type Season = 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL';
 
@@ -32,6 +34,7 @@ export default function SeasonalPage() {
   const items = query.data?.pages.flatMap((page) => page.media) ?? [];
   const currentYear = new Date().getFullYear();
   const years = Array.from({ length: 10 }, (_, i) => currentYear - i);
+  const decadeChips = Array.from({ length: 10 }, (_, i) => currentYear - i);
 
   return (
     <div className="kuro-container kuro-page">
@@ -56,6 +59,16 @@ export default function SeasonalPage() {
                 {s}
               </button>
             ))}
+            {decadeChips.map((y) => (
+              <button
+                key={y}
+                type="button"
+                className={year >= y && year < y + 10 ? 'kuro-filter is-active' : 'kuro-filter'}
+                onClick={() => setYear(y)}
+              >
+                {y}s
+              </button>
+            ))}
           </div>
           <select
             className="kuro-field-input"
@@ -73,24 +86,22 @@ export default function SeasonalPage() {
         </div>
       </section>
 
-      <section className="kuro-section">
+        <section className="kuro-section">
         {query.isLoading ? (
-          <CardGridSkeleton count={12} />
+          <PageSkeleton count={12} />
         ) : (
           <>
             {query.isError && (
-              <div className="kuro-panel">
-                <p className="kuro-page-copy" style={{ margin: 0 }}>
-                  Unable to load this season.
-                </p>
-              </div>
+              <PageError
+                message="Unable to load this season."
+                retry={() => query.refetch()}
+              />
             )}
             {!query.isLoading && items.length === 0 && (
-              <div className="kuro-panel">
-                <p className="kuro-page-copy" style={{ margin: 0 }}>
-                  No titles for {season} {year}.
-                </p>
-              </div>
+              <PageEmpty
+                message="No titles for {season} {year}."
+                retry={() => query.refetch()}
+              />
             )}
             <div className="kuro-card-grid" style={{ gap: 8 }}>
               {items.map((anime: AniListMedia) => (
@@ -107,6 +118,11 @@ export default function SeasonalPage() {
                 {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
               </button>
             )}
+            {!query.hasNextPage && items.length > 0 ? (
+              <p className="kuro-history-meta" style={{ textAlign: 'center', marginTop: 24 }}>
+                End of results
+              </p>
+            ) : null}
           </>
         )}
       </section>
