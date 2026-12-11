@@ -152,10 +152,16 @@
     gap: 10px;
     min-height: 40px;
     padding: 0 13px;
-    border: 1px solid var(--kuro-border);
-    border-radius: 999px;
-    background: rgba(255,255,255,.025);
-    color: var(--kuro-muted);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.75);
+    color: #fff;
+    transition: background 160ms ease, border-color 160ms ease, width 200ms ease;
+  }
+
+  .kuro-search:focus-within {
+    background: rgba(0, 0, 0, 0.95);
+    border-color: rgba(255, 255, 255, 0.45);
   }
 
   .kuro-search input {
@@ -2687,4 +2693,213 @@ video:-webkit-full-screen::-webkit-media-text-track-container {
   .kuro-movie-episode-grid {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   }
+}
+
+/* ---- Netflix-inspired search page ---- */
+.netflix-search-page {
+  min-height: 100vh;
+  background: #000;
+  color: #fff;
+  padding: 0 4vw 64px;
+}
+
+.netflix-search-hero {
+  padding: 72px 0 28px;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.netflix-search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 720px;
+  padding: 14px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  background: rgba(20, 20, 20, 0.9);
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.netflix-search-input-wrap:focus-within {
+  border-color: #fff;
+  background: rgba(0, 0, 0, 0.95);
+}
+
+.netflix-search-input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.netflix-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.netflix-search-caption {
+  margin-top: 18px;
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.netflix-search-caption span {
+  color: #fff;
+  font-weight: 600;
+}
+
+.netflix-search-empty {
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 48px 0;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 18px;
+}
+
+.netflix-search-grid {
+  max-width: 1600px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.netflix-search-grid .kuro-card {
+  transition: transform 180ms ease;
+}
+
+.netflix-search-grid .kuro-card:hover {
+  transform: scale(1.06);
+  z-index: 2;
+}
+
+.netflix-search-loadmore {
+  display: block;
+  margin: 32px auto 0;
+  padding: 12px 28px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.netflix-search-loadmore:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+@media (max-width: 640px) {
+  .netflix-search-hero {
+    padding: 48px 0 20px;
+  }
+  .netflix-search-input {
+    font-size: 16px;
+  }
+  .netflix-search-grid {
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    gap: 6px;
+  }
+}
+
+/* ---- Search overlay: prevent full-screen coverage ---- */
+.kuro-search-overlay__panel {
+  width: min(92vw, 520px) !important;
+}
+
+.kuro-search-overlay .kuro-search {
+  padding: 20px;
+  box-sizing: border-box;
+}
+
+.kuro-search-overlay {
+  background: rgba(8, 9, 13, 0.70);
+}
+
+.kuro-search-overlay .kuro-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* ---- Netflix search page autocomplete dropdown ---- */
+.netflix-search-suggestions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 6px;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--kuro-border);
+  border-radius: 4px;
+  background: var(--kuro-surface);
+  color: var(--kuro-text);
+  max-height: 340px;
+  overflow-y: auto;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.netflix-search-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+
+.netflix-search-suggestion:hover,
+.netflix-search-suggestion.is-highlighted {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.netflix-search-suggestion-thumb {
+  width: 32px;
+  height: 46px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.netflix-search-suggestion-body {
+  min-width: 0;
+}
+
+.netflix-search-suggestion-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #fff;
+}
+
+.netflix-search-suggestion-meta {
+  font-size: 11px;
+  color: var(--kuro-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.netflix-search-suggestion-loading,
+.netflix-search-suggestion-empty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--kuro-muted);
+  text-align: center;
 }

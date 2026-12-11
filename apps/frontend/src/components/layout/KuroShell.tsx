@@ -78,10 +78,8 @@ export function KuroShell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuthStore();
   const { titleLanguage, setTitleLanguage } = useTitleLanguage();
   const isCompact = useIsCompact();
-  const [searchOpen, setSearchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const navRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -90,7 +88,6 @@ export function KuroShell({ children }: { children: ReactNode }) {
     if (q.length >= 2) navigate('/search?q=' + encodeURIComponent(q));
   };
 
-  const closeSearch = () => setSearchOpen(false);
   const closeMenu = () => setMenuOpen(false);
   const toggleLanguage = () => {
     setTitleLanguage(titleLanguage === 'en' ? 'jp' : titleLanguage === 'jp' ? 'romaji' : 'en');
@@ -98,18 +95,17 @@ export function KuroShell({ children }: { children: ReactNode }) {
 
   const closeOnEscape = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      setSearchOpen(false);
       setMenuOpen(false);
     }
   };
 
   useEffect(() => {
-    if (searchOpen || menuOpen) {
+    if (menuOpen) {
       document.addEventListener('keydown', closeOnEscape);
       return () => document.removeEventListener('keydown', closeOnEscape);
     }
     return undefined;
-  }, [searchOpen, menuOpen]);
+  }, [menuOpen]);
 
   return (
     <div className="kuro-app">
@@ -162,10 +158,10 @@ export function KuroShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 className="kuro-icon-button"
-                aria-label={searchOpen ? 'Close search' : 'Search'}
-                onClick={() => setSearchOpen((s) => !s)}
+                aria-label="Search"
+                onClick={() => navigate('/search')}
               >
-                {searchOpen ? <X size={16} /> : <SearchIcon size={16} />}
+                <SearchIcon size={16} />
               </button>
               <button
                 type="button"
@@ -223,27 +219,6 @@ export function KuroShell({ children }: { children: ReactNode }) {
           <span>Menu</span>
         </button>
       </nav>
-      {searchOpen && (
-        <div className="kuro-search-overlay" onClick={closeSearch}>
-          <div className="kuro-search-overlay__panel" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="kuro-search-overlay__close" onClick={closeSearch}>
-              <X size={20} />
-            </button>
-            <form className="kuro-search" onSubmit={submitSearch}>
-              <SearchIcon size={18} strokeWidth={1.5} />
-              <input
-                ref={searchInputRef}
-                autoFocus
-                name="q"
-                aria-label="Search anime"
-                placeholder="Search anime"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </form>
-          </div>
-        </div>
-      )}
       {menuOpen && (
         <div className="kuro-menu-sheet" onClick={closeMenu}>
           <div className="kuro-menu-sheet__backdrop" onClick={(e) => e.stopPropagation()} />

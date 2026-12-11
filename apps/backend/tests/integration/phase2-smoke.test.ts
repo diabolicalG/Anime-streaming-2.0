@@ -22,6 +22,7 @@ describe('Phase 2 End-to-End Smoke Tests', () => {
         providerAnimeId: 'test-anime',
         providerEpisodeId: 'ep-1',
         episodeNumber: 1,
+        scanJobId: 'smoke-scan-job',
         lifecycleState: ReleaseLifecycleState.DISCOVERED,
       },
     });

@@ -19,6 +19,7 @@ describe('Provider Failure Isolation', () => {
         providerAnimeId: 'failure-test',
         providerEpisodeId: 'ep-1',
         episodeNumber: 1,
+        scanJobId: 'failure-test-scan',
         lifecycleState: ReleaseLifecycleState.DISCOVERED,
       },
     });

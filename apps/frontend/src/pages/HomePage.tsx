@@ -90,21 +90,61 @@ export default function HomePage() {
   // Scroll hero to index
   const scrollToHero = (index: number) => {
     setHeroIndex(index);
-    if (heroRef.current) {
+    if (heroRef.current && typeof heroRef.current.scrollTo === 'function') {
       const slideWidth = heroRef.current.clientWidth;
       heroRef.current.scrollTo({ left: slideWidth * index, behavior: 'smooth' });
     }
   };
 
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const startRotation = () => {
+    if (heroSlideCount <= 1) return;
+    if (intervalRef.current) clearInterval(intervalRef.current);
+    intervalRef.current = setInterval(() => {
+      setHeroIndex((prev) => (prev + 1) % heroSlideCount);
+    }, 5000);
+  };
+
+  const stopRotation = () => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  };
+
   const nextHero = () => {
     if (heroSlideCount <= 1) return;
+    stopRotation();
     scrollToHero((heroIndex + 1) % heroSlideCount);
+    startRotation();
   };
 
   const prevHero = () => {
     if (heroSlideCount <= 1) return;
+    stopRotation();
     scrollToHero((heroIndex - 1 + heroSlideCount) % heroSlideCount);
+    startRotation();
   };
+
+  // Auto-rotate hero
+  useEffect(() => {
+    startRotation();
+    return () => stopRotation();
+  }, [heroSlideCount]);
+
+  // Pause on visibility change
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopRotation();
+      } else {
+        startRotation();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [heroSlideCount]);
 
   // Detect scroll position for hero dots
   useEffect(() => {
@@ -140,51 +180,54 @@ export default function HomePage() {
                   className={`kuro-hero-slide ${index === heroIndex ? 'is-active' : ''}`}
                   style={{ flex: '0 0 100%', width: '100%' }}
                 >
-                  {art && (
-                    <div className="kuro-hero-media">
-                      <img
-                        src={art}
-                        alt={media.title.userPreferred}
-                        loading={index === 0 ? 'eager' : 'lazy'}
-                        fetchPriority={index === 0 ? 'high' : undefined}
-                      />
-                    </div>
-                  )}
-                  <div className="kuro-hero-overlay" />
-                  <div className="kuro-hero-content">
-                    <div className="kuro-eyebrow">FEATURED</div>
-                    <h1>{media.title.userPreferred}</h1>
-                    <p>
-                      {media.description
-                        ? media.description.replace(/<[^>]*>/g, '').slice(0, 300)
-                        : 'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
-                    </p>
-                    <div className="kuro-meta-row">
-                      <strong>{media.status.replace(/_/g, ' ') ?? 'RELEASING'}</strong>
-                      <span>•</span>
-                      <span>{media.episodes ?? '—'} episodes</span>
-                      <span>•</span>
-                      <span>Sub / Dub</span>
-                      {media.averageScore ? (
-                        <>
+                  {index === heroIndex && (
+                    <>
+                      {art && (
+                        <div className="kuro-hero-media">
+                          <img
+                            src={art}
+                            alt={media.title.userPreferred}
+                            loading={index === 0 ? 'eager' : 'lazy'}
+                            fetchPriority={index === 0 ? 'high' : undefined}
+                          />
+                        </div>
+                      )}
+                      <div className="kuro-hero-overlay" />
+                      <div className="kuro-hero-content">
+                        <div className="kuro-eyebrow">FEATURED</div>
+                        <h1>{media.title.userPreferred}</h1>
+                        <p>
+                          {media.description
+                            ? media.description.replace(/<[^>]*>/g, '').slice(0, 300)
+                            : 'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
+                        </p>
+                        <div className="kuro-meta-row">
+                          <strong>{media.status.replace(/_/g, ' ') ?? 'RELEASING'}</strong>
                           <span>•</span>
-                          <span>{(media.averageScore / 10).toFixed(1)} score</span>
-                        </>
-                      ) : null}
-                    </div>
-                    <div className="kuro-hero-actions">
-                      <a href={'/watch/' + media.id + '/1'} className="kuro-button kuro-button-primary">
-                        <Play size={16} fill="currentColor" /> Watch Now
-                      </a>
-                      <a href={'/anime/' + media.id} className="kuro-button">
-                        <Info size={16} /> More info
-                      </a>
-                    </div>
-                  </div>
+                          <span>{media.episodes ?? '—'} episodes</span>
+                          <span>•</span>
+                          <span>Sub / Dub</span>
+                          {media.averageScore ? (
+                            <>
+                              <span>•</span>
+                              <span>{(media.averageScore / 10).toFixed(1)} score</span>
+                            </>
+                          ) : null}
+                        </div>
+                        <div className="kuro-hero-actions">
+                          <a href={'/watch/' + media.id + '/1'} className="kuro-button kuro-button-primary">
+                            <Play size={16} fill="currentColor" /> Watch Now
+                          </a>
+                          <a href={'/anime/' + media.id} className="kuro-button">
+                            <Info size={16} /> More info
+                          </a>
+                        </div>
+                      </div>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="kuro-hero-dot"
-                    aria-label={`Slide ${index + 1}`}
                     aria-current={index === heroIndex ? 'true' : undefined}
                     onClick={() => scrollToHero(index)}
                   />

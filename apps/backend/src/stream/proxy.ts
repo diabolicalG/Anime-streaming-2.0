@@ -7,7 +7,7 @@ export const MANIFEST_MAX_BYTES = 2 * 1024 * 1024;
 export const MAGIC_PEEK_BYTES = 1024;
 
 const PROXY_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
 
 const MANIFEST_MIME_TYPES = new Set([
   'application/vnd.apple.mpegurl',
@@ -174,6 +174,14 @@ export async function fetchUpstream(
   const headers: Record<string, string> = {
     'User-Agent': PROXY_USER_AGENT,
     Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'Sec-Ch-Ua': '"Chromium";v="149", "Not:A-Brand";v="99", "Google Chrome";v="149"',
+    'Sec-Ch-Ua-Mobile': '?0',
+    'Sec-Ch-Ua-Platform': '"Windows"',
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'cross-site',
   };
 
   const bundle = decodeProxyHeaders(refToken);
@@ -194,6 +202,19 @@ export async function fetchUpstream(
   if (bundle['x-embed']) headers['X-Embed'] = bundle['x-embed'];
   if (init?.range) headers.Range = init.range;
 
+  // Retry on 503 to ride out transient CDN hiccups
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = (await wreqFetch(url, {
+      method: 'GET',
+      headers,
+      signal,
+      redirect: 'manual',
+      browser: 'chrome_149',
+      os: 'windows',
+    })) as unknown as Response;
+    if (res.status !== 503 || attempt === 2) return res;
+    await new Promise((r) => setTimeout(r, 300 * Math.pow(2, attempt)));
+  }
   return wreqFetch(url, {
     method: 'GET',
     headers,

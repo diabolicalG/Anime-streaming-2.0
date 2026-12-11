@@ -115,7 +115,7 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
           ref={inputRef}
           name="q"
           aria-label="Search anime"
-          placeholder="Search anime"
+          placeholder="Titles, people, genres"
           value={query}
           onChange={handleChange}
           onKeyDown={handleKeyDown}

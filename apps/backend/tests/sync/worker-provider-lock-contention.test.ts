@@ -30,6 +30,7 @@ describe('Worker Provider Lock Contention', () => {
     const job = await prisma.syncJob.create({
       data: {
         idempotencyKey: 'test-lock-contention',
+        jobKey: 'test-lock-contention',
         status: SyncJobStatus.PENDING,
         provider: 'test-provider',
         type: SyncJobType.FULL_CATALOG,
@@ -82,6 +83,7 @@ describe('Worker Provider Lock Contention', () => {
     const job = await prisma.syncJob.create({
       data: {
         idempotencyKey: 'test-lock-full',
+        jobKey: 'test-lock-full',
         status: SyncJobStatus.PENDING,
         provider: 'test-provider',
         type: SyncJobType.FULL_CATALOG,

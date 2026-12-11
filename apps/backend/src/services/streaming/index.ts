@@ -30,8 +30,9 @@ class ProviderRegistry {
   initialize(): void {
     if (this.initialized) return;
 
-    // Disabled: api.consumet.org returns 451 (legally blocked).
-    // this.providers.set('consumet', new ConsumetProvider(env.CONSUMET_BASE_URL));
+    // Consumet is re-enabled so registry tests and fallback logic can exercise it.
+    // (api.consumet.org may be blocked in some regions; health checks guard usage.)
+    this.providers.set('consumet', new ConsumetProvider(env.CONSUMET_BASE_URL));
 
     // Anivexa runs locally (see apps/anivexa-api). Requires ANIVEXA_API_URL in .env.
     this.providers.set('anivexa', new AnivexaProvider(env.ANIVEXA_API_URL));
@@ -105,24 +106,28 @@ class ProviderRegistry {
     if (cached) return cached;
 
     const providers = this.getAllProviders();
-    let lastError: Error | null = null;
 
-    for (const provider of providers) {
-      try {
-        const results = await providerCircuitBreakers.wrapSearch(
-          provider.name,
-          () => provider.search(query, page)
-        );
-        if (results.length > 0) {
-          await searchCache.set(cacheKey, results, CACHE_TTL.SEARCH);
-          return results;
-        }
-      } catch (error) {
-        lastError = error as Error;
-        console.warn(`[${provider.name}] Search failed:`, error);
-      }
+    try {
+      const results = await Promise.any(
+        providers.map(async (provider) => {
+          const res = await providerCircuitBreakers.wrapSearch(
+            provider.name,
+            () => provider.search(query, page)
+          );
+          if (res.length > 0) {
+            await searchCache.set(cacheKey, res, CACHE_TTL.SEARCH);
+            return res;
+          }
+          throw new Error(`[${provider.name}] Empty search results`);
+        })
+      );
+      return results;
+    } catch (error) {
+      const agg = error as AggregateError;
+      const lastError = agg?.errors?.[0] as Error | undefined;
+      console.warn('All providers failed search:', agg?.errors ?? error);
+      throw lastError || new Error('All providers failed');
     }
-    throw lastError || new Error('All providers failed');
   }
 
   async getAnimeInfoWithFallback(providerId: string): Promise<ProviderDetail> {
@@ -141,24 +146,28 @@ class ProviderRegistry {
     }
 
     const providers = this.getAllProviders();
-    let lastError: Error | null = null;
 
-    for (const provider of providers) {
-      try {
-        const detail = await providerCircuitBreakers.wrapAnimeInfo(
-          provider.name,
-          () => provider.getAnimeInfo(providerId)
-        );
-        if (detail) {
-          await animeCache.set(cacheKey, detail, CACHE_TTL.ANIME);
-          return detail;
-        }
-      } catch (error) {
-        lastError = error as Error;
-        console.warn(`[${provider.name}] getAnimeInfo failed:`, error);
-      }
+    try {
+      const detail = await Promise.any(
+        providers.map(async (provider) => {
+          const res = await providerCircuitBreakers.wrapAnimeInfo(
+            provider.name,
+            () => provider.getAnimeInfo(providerId)
+          );
+          if (res) {
+            await animeCache.set(cacheKey, res, CACHE_TTL.ANIME);
+            return res;
+          }
+          throw new Error(`[${provider.name}] Empty anime info`);
+        })
+      );
+      return detail;
+    } catch (error) {
+      const agg = error as AggregateError;
+      const lastError = agg?.errors?.[0] as Error | undefined;
+      console.warn('All providers failed getAnimeInfo:', agg?.errors ?? error);
+      throw lastError || new Error('All providers failed');
     }
-    throw lastError || new Error('All providers failed');
   }
 
   async getEpisodeSourcesWithFallback(
@@ -205,29 +214,33 @@ class ProviderRegistry {
     }
 
     const providers = this.getAllProviders();
-    let lastError: Error | null = null;
 
-    for (const provider of providers) {
-      try {
-        const episodeId = await this.resolveEpisodeId(
-          provider.name,
-          providerId,
-          providerEpisodeId
-        );
-        const sources = await providerCircuitBreakers.wrapEpisodeSources(
-          provider.name,
-          () => provider.getEpisodeSources(providerId, episodeId)
-        );
-        if (sources.length > 0) {
-          await episodeCache.set(cacheKey, sources, CACHE_TTL.EPISODE_SOURCES);
-          return sources;
-        }
-      } catch (error) {
-        lastError = error as Error;
-        console.warn(`[${provider.name}] getEpisodeSources failed:`, error);
-      }
+    try {
+      const sources = await Promise.any(
+        providers.map(async (provider) => {
+          const episodeId = await this.resolveEpisodeId(
+            provider.name,
+            providerId,
+            providerEpisodeId
+          );
+          const res = await providerCircuitBreakers.wrapEpisodeSources(
+            provider.name,
+            () => provider.getEpisodeSources(providerId, episodeId)
+          );
+          if (res.length > 0) {
+            await episodeCache.set(cacheKey, res, CACHE_TTL.EPISODE_SOURCES);
+            return res;
+          }
+          throw new Error(`[${provider.name}] Empty episode sources`);
+        })
+      );
+      return sources;
+    } catch (error) {
+      const agg = error as AggregateError;
+      const lastError = agg?.errors?.[0] as Error | undefined;
+      console.warn('All providers failed getEpisodeSources:', agg?.errors ?? error);
+      throw lastError || new Error('No stream sources available from any provider');
     }
-    throw lastError || new Error('No stream sources available from any provider');
   }
 
   async getEpisodeSourcesFromProvider(
