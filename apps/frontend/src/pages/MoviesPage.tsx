@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Search as SearchIcon, X } from 'lucide-react';
 import { movieboxApi } from '../services/moviebox';
 import type { MovieboxItem, MovieboxSection } from '../types/moviebox';
@@ -32,9 +32,12 @@ export default function MoviesPage() {
     queryKey: ['moviebox', 'trending'],
     queryFn: () => movieboxApi.trending(),
   });
-  const catalogue = useQuery({
+  const catalogue = useInfiniteQuery({
     queryKey: ['moviebox', 'movies'],
-    queryFn: () => movieboxApi.movies(),
+    queryFn: ({ pageParam }) => movieboxApi.movies(pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length > 0 ? allPages.length + 1 : undefined,
   });
 
   const search = useQuery({
@@ -43,24 +46,24 @@ export default function MoviesPage() {
     enabled: !!searchTerm,
   });
 
+  const cataloguePages = catalogue.data?.pages ?? [];
+
   const banner = useMemo(
-    () => findBanner(catalogue.data ?? []),
-    [catalogue.data]
+    () => findBanner(cataloguePages.flat()),
+    [cataloguePages]
   );
 
   const catalogueSections = useMemo(
     () =>
-      (catalogue.data ?? []).filter(
-        (section) => !(section.type && BANNER_TYPES.has(section.type))
+      cataloguePages.flatMap((page, pageIndex) =>
+        page
+          .filter((section) => !(section.type && BANNER_TYPES.has(section.type)))
+          .map((section) => ({ section, pageIndex }))
       ),
-    [catalogue.data]
+    [cataloguePages]
   );
 
   const isSearching = searchTerm !== null;
-  const discoveryLoading =
-    discovery.isLoading || trending.isLoading || catalogue.isLoading;
-  const discoveryError =
-    discovery.isError || trending.isError || catalogue.isError;
 
   const submitSearch = (value: string) => {
     const trimmed = value.trim();
@@ -125,22 +128,25 @@ export default function MoviesPage() {
             items={search.data ?? []}
             onRetry={() => search.refetch()}
           />
-        ) : discoveryLoading ? (
-          <MovieDiscoverySkeleton />
-        ) : discoveryError ? (
-          <MovieErrorState
-            onRetry={() => {
-              void discovery.refetch();
-              void trending.refetch();
-              void catalogue.refetch();
-            }}
-          />
         ) : (
           <DiscoveryView
             banner={banner}
             trending={trending.data ?? []}
+            trendingLoading={trending.isLoading}
+            trendingError={trending.isError}
+            onTrendingRetry={() => void trending.refetch()}
             discovery={discovery.data ?? []}
+            discoveryLoading={discovery.isLoading}
+            discoveryError={discovery.isError}
+            onDiscoveryRetry={() => void discovery.refetch()}
             sections={catalogueSections}
+            catalogueLoading={catalogue.isLoading}
+            catalogueError={catalogue.isError}
+            onCatalogueRetry={() => void catalogue.refetch()}
+            hasNextPage={catalogue.hasNextPage ?? false}
+            isFetchingNextPage={catalogue.isFetchingNextPage}
+            isFetchNextPageError={catalogue.isFetchNextPageError}
+            onLoadMore={() => void catalogue.fetchNextPage()}
           />
         )}
       </div>
@@ -151,40 +157,128 @@ export default function MoviesPage() {
 function DiscoveryView({
   banner,
   trending,
+  trendingLoading,
+  trendingError,
+  onTrendingRetry,
   discovery,
+  discoveryLoading,
+  discoveryError,
+  onDiscoveryRetry,
   sections,
+  catalogueLoading,
+  catalogueError,
+  onCatalogueRetry,
+  hasNextPage,
+  isFetchingNextPage,
+  isFetchNextPageError,
+  onLoadMore,
 }: {
   banner: MovieboxItem | null;
   trending: MovieboxItem[];
+  trendingLoading: boolean;
+  trendingError: boolean;
+  onTrendingRetry: () => void;
   discovery: MovieboxItem[];
-  sections: MovieboxSection[];
+  discoveryLoading: boolean;
+  discoveryError: boolean;
+  onDiscoveryRetry: () => void;
+  sections: { section: MovieboxSection; pageIndex: number }[];
+  catalogueLoading: boolean;
+  catalogueError: boolean;
+  onCatalogueRetry: () => void;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
+  onLoadMore: () => void;
 }) {
+  const anyLoading = trendingLoading || discoveryLoading || catalogueLoading;
   const hasContent =
     !!banner ||
     trending.length > 0 ||
     discovery.length > 0 ||
     sections.length > 0;
 
-  if (!hasContent) {
+  // Initial skeleton only while every query is still pending; after that
+  // each section below reports its own loading/error independently.
+  if (
+    anyLoading &&
+    !hasContent &&
+    trendingLoading &&
+    discoveryLoading &&
+    catalogueLoading
+  ) {
+    return (
+      <div className="kuro-discovery-skeleton">
+        <MovieDiscoverySkeleton />
+      </div>
+    );
+  }
+
+  if (
+    !anyLoading &&
+    !hasContent &&
+    !trendingError &&
+    !discoveryError &&
+    !catalogueError
+  ) {
     return <MovieEmptyState message="The movie catalogue is empty right now." />;
   }
 
   return (
     <>
       {banner ? <MovieHero item={banner} /> : null}
-      {trending.length > 0 ? (
+
+      {trendingLoading ? (
+        <div className="kuro-discovery-skeleton">
+          <MovieGridSkeleton count={8} />
+        </div>
+      ) : trendingError ? (
+        <MovieErrorState onRetry={onTrendingRetry} />
+      ) : trending.length > 0 ? (
         <MovieRail title="Trending Movies" eyebrow="TRENDING" items={trending} />
       ) : null}
-      {discovery.length > 0 ? (
+
+      {discoveryLoading ? (
+        <div className="kuro-discovery-skeleton">
+          <MovieGridSkeleton count={8} />
+        </div>
+      ) : discoveryError ? (
+        <MovieErrorState onRetry={onDiscoveryRetry} />
+      ) : discovery.length > 0 ? (
         <MovieRail title="Discover" eyebrow="RECOMMENDED" items={discovery} />
       ) : null}
-      {sections.map((section) => (
-        <MovieRail
-          key={`${section.title}-${section.type ?? ''}`}
-          title={section.title}
-          items={section.items}
-        />
-      ))}
+
+      {catalogueLoading ? (
+        <div className="kuro-discovery-skeleton">
+          <MovieGridSkeleton count={8} />
+        </div>
+      ) : catalogueError ? (
+        <MovieErrorState onRetry={onCatalogueRetry} />
+      ) : (
+        <>
+          {sections.map(({ section, pageIndex }) => (
+            <MovieRail
+              key={`${pageIndex}-${section.title}-${section.type ?? ''}`}
+              title={section.title}
+              items={section.items}
+            />
+          ))}
+          {isFetchNextPageError ? (
+            <MovieErrorState onRetry={onLoadMore} />
+          ) : null}
+          {hasNextPage ? (
+            <button
+              type="button"
+              className="kuro-button kuro-button-primary"
+              style={{ margin: '24px auto 0', display: 'flex' }}
+              disabled={isFetchingNextPage}
+              onClick={onLoadMore}
+            >
+              {isFetchingNextPage ? 'Loading…' : 'Load More'}
+            </button>
+          ) : null}
+        </>
+      )}
     </>
   );
 }

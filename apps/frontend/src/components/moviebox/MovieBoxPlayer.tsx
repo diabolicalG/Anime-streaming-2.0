@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Expand, SkipBack, SkipForward, Lock } from 'lucide-react';
 import { useHls } from '../player/useHls';
+import type { SubtitleTrack } from '../../types/moviebox';
 
 interface MovieBoxPlayerProps {
   streamUrl: string | null;
@@ -10,6 +11,13 @@ interface MovieBoxPlayerProps {
   onError?: (error: Error) => void;
   onEnded?: () => void;
   initialTime?: number;
+  cookie?: string;
+  referer?: string;
+  headers?: Record<string, string>;
+  qualityList?: string[];
+  subtitles?: SubtitleTrack[];
+  /** Overrides .m3u8 URL sniffing when the caller knows the stream kind. */
+  isHls?: boolean;
 }
 
 const ICON_SIZE = 18;
@@ -22,6 +30,12 @@ export function MovieBoxPlayer({
   onError,
   onEnded,
   initialTime = 0,
+  cookie,
+  referer,
+  headers,
+  qualityList,
+  subtitles,
+  isHls: isHlsProp,
 }: MovieBoxPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
@@ -35,9 +49,16 @@ export function MovieBoxPlayer({
   const [savedVolume, setSavedVolume] = useState(0.8);
   const [currentTime, setCurrentTimeState] = useState(0);
   const [duration, setDurationState] = useState(0);
+  const [selectedQuality, setSelectedQuality] = useState<string | null>(null);
 
-  const isHls = Boolean(streamUrl && /\.m3u8(?:[?#]|$)/i.test(streamUrl));
-  const { error: hlsError } = useHls(videoEl, streamUrl && isHls ? streamUrl : null);
+  const isHls = isHlsProp ?? Boolean(streamUrl && /\.m3u8(?:[?#]|$)/i.test(streamUrl));
+  const combinedHeaders = { ...headers };
+  if (cookie) combinedHeaders.Cookie = cookie;
+  const { error: hlsError, levels, setLevel } = useHls(videoEl, streamUrl && isHls ? streamUrl : null, {
+    referrer: referer,
+    headers: Object.keys(combinedHeaders).length > 0 ? combinedHeaders : undefined,
+    isM3U8: isHls,
+  });
 
   const callbacksRef = useRef({ onReady, onError, onEnded, initialTime });
   callbacksRef.current = { onReady, onError, onEnded, initialTime };
@@ -74,7 +95,7 @@ export function MovieBoxPlayer({
       container.removeEventListener('mouseleave', resetControlsTimer);
       if (controlsHideTimer.current) clearTimeout(controlsHideTimer.current);
     };
-  }, []);
+  }, [resetControlsTimer]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -213,6 +234,8 @@ export function MovieBoxPlayer({
     v.volume = isMuted ? 0 : savedVolume;
   }, [videoEl, isMuted, savedVolume]);
 
+  const nativeSubtitleTracks = subtitles?.filter((t) => t.url && !t.url.startsWith('hls:')) ?? [];
+
   return (
     <div
       ref={containerRef}
@@ -240,7 +263,18 @@ export function MovieBoxPlayer({
         crossOrigin="anonymous"
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
-      />
+      >
+        {nativeSubtitleTracks.map((track, idx) => (
+          <track
+            key={idx}
+            kind="subtitles"
+            src={track.url}
+            srcLang={track.lang}
+            label={track.label}
+            default={track.default ?? false}
+          />
+        ))}
+      </video>
       {!streamUrl && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/40">
           <Lock size={ICON_SIZE} fill="currentColor" />
@@ -366,6 +400,31 @@ export function MovieBoxPlayer({
               className="absolute bottom-[-28px] right-1/2 w-24 h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500 translate-x-1/2 mb-2 disabled:opacity-50 disabled:cursor-not-allowed"
             />
           </div>
+
+          {qualityList && qualityList.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                disabled={!streamUrl}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const currentIdx = qualityList.indexOf(selectedQuality ?? '');
+                  const nextIdx = (currentIdx + 1) % qualityList.length;
+                  setSelectedQuality(qualityList[nextIdx]);
+                  if (levels.length > 0) {
+                    const targetHeight = parseInt(qualityList[nextIdx].replace('p', ''), 10);
+                    const levelIdx = levels.findIndex((l) => l.height === targetHeight);
+                    if (levelIdx >= 0) setLevel(levelIdx);
+                  }
+                }}
+                aria-label="Quality"
+                className={`flex h-7 w-7 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
+                title={selectedQuality || 'Auto'}
+              >
+                <Maximize size={ICON_SIZE} fill="currentColor" />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"

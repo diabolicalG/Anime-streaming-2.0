@@ -72,6 +72,26 @@ export interface MovieboxEpisodesResult {
   seasons: MovieboxSeason[];
 }
 
+export interface MovieboxStream {
+  url: string;
+  isHls: boolean;
+  cookie?: string;
+  referer?: string;
+  /** Backend alias for `referer` (`StreamSource.referrer`); service normalizes both. */
+  referrer?: string;
+  headers?: Record<string, string>;
+  qualityList?: string[];
+  subtitles?: SubtitleTrack[];
+  duration?: number;
+}
+
+export interface SubtitleTrack {
+  url: string;
+  lang: string;
+  label: string;
+  default?: boolean;
+}
+
 /** Resolve the best available artwork URL: poster, then cover, then fallback. */
 export function movieboxArtwork(item: {
   poster?: string | null;

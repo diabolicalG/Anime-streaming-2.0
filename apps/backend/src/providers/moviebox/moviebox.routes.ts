@@ -10,6 +10,7 @@ import {
   searchMoviebox,
   getMovieboxDetail,
   getMovieboxEpisodes,
+  getMovieboxStream,
 } from './moviebox.service';
 import type { MovieboxErrorCode, MovieboxProviderResult } from './moviebox.types';
 
@@ -172,5 +173,41 @@ router.get('/legacy/search', async (req, res) => {
 // Keep searchSeries referenced for the provider surface without changing the
 // public HTTP contract.
 void searchSeries;
+
+/**
+ * GET /api/moviebox/stream/:subjectId
+ *
+ * For movies: GET /api/moviebox/stream/:subjectId
+ * For episodes: GET /api/moviebox/stream/:subjectId?season=1&episode=2&quality=1080p&resource_id=...
+ */
+router.get('/stream/:subjectId', async (req, res) => {
+  const { subjectId } = subjectIdSchema.shape.params.parse(req.params);
+  const queryValue = (value: unknown): string | undefined => {
+    const raw = Array.isArray(value) ? value[0] : value;
+    return raw == null || raw === '' ? undefined : String(raw);
+  };
+  const parseFinite = (value: string | undefined): number | undefined => {
+    if (value === undefined) return undefined;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+  const season = parseFinite(queryValue(req.query.season));
+  const episode = parseFinite(queryValue(req.query.episode));
+  const quality = queryValue(req.query.quality);
+  const resourceId = queryValue(req.query.resource_id) ?? queryValue(req.query.resourceId);
+
+  const result = await getMovieboxStream(subjectId, {
+    season,
+    episode,
+    quality,
+    resource_id: resourceId,
+    resourceId,
+    cookie: req.headers.cookie,
+    signal: bindRequestSignal(req),
+  });
+
+  if (!result.ok) throw toHttpError(result);
+  res.json({ success: true, data: result.data });
+});
 
 export default router;

@@ -10,6 +10,7 @@ const hoisted = vi.hoisted(() => ({
   searchMoviebox: vi.fn(),
   getMovieboxDetail: vi.fn(),
   getMovieboxEpisodes: vi.fn(),
+  getMovieboxStream: vi.fn(),
   getMovieStream: vi.fn(),
   getEpisodeStream: vi.fn(),
   searchMovies: vi.fn(),
@@ -20,6 +21,28 @@ vi.mock('./moviebox.service', () => hoisted);
 
 import router from './moviebox.routes';
 import { errorHandler } from '../../middleware/errorHandler';
+
+const movieStreamResponse = {
+  url: 'https://cdn.example.com/video.m3u8',
+  quality: '1080p',
+  isM3U8: true,
+  headers: { 'User-Agent': 'MovieBox' },
+  subtitles: [{ url: 'https://cdn.example.com/sub.vtt', lang: 'en', label: 'English' }],
+  referrer: 'https://moviebox.example.com',
+  sourceLabel: 'MovieBox',
+  audio: 'sub' as const,
+  cookie: 'session=abc123',
+  isHls: true,
+  qualityList: ['1080p', '720p', '480p'],
+  detailPath: '1',
+  source: 'moviebox' as const,
+};
+
+const episodeStreamResponse = {
+  ...movieStreamResponse,
+  url: 'https://cdn.example.com/episode2.m3u8',
+  detailPath: '1',
+};
 
 function request(
   server: http.Server,
@@ -147,15 +170,15 @@ describe('moviebox catalogue routes', () => {
     expect(res.json.success).toBe(false);
   });
 
-  it('maps upstream timeouts to 502', async () => {
+  it('maps upstream timeouts to 504', async () => {
     hoisted.getDiscovery.mockResolvedValue({
       ok: false,
-      error: 'The operation was aborted',
-      code: 'MOVIEBOX_ERROR',
+      error: 'MovieBox upstream timeout after 5000ms',
+      code: 'TIMEOUT',
     });
     server = startApp();
     const res = await request(server, '/api/moviebox/discovery');
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(504);
   });
 
   it('rejects a movie stream request with a missing detailPath', async () => {
@@ -163,5 +186,129 @@ describe('moviebox catalogue routes', () => {
     // Empty path segment does not match the route -> 404 from express.
     const res = await request(server, '/api/moviebox/movie//stream');
     expect(res.status).toBe(404);
+  });
+
+  describe('GET /stream/:subjectId (movie)', () => {
+    it('returns a movie stream with full response shape', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: true, data: movieStreamResponse });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123');
+      expect(res.status).toBe(200);
+      expect(res.json.success).toBe(true);
+      expect(res.json.data.url).toBe('https://cdn.example.com/video.m3u8');
+      expect(res.json.data.isHls).toBe(true);
+      expect(res.json.data.qualityList).toEqual(['1080p', '720p', '480p']);
+      expect(res.json.data.subtitles).toHaveLength(1);
+      expect(res.json.data.cookie).toBe('session=abc123');
+      expect(res.json.data.referrer).toBe('https://moviebox.example.com');
+      expect(res.json.data.headers).toEqual({ 'User-Agent': 'MovieBox' });
+      expect(res.json.data.source).toBe('moviebox');
+      expect(res.json.data.detailPath).toBe('1');
+    });
+
+    it('maps missing stream to 404', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Not found', code: 'NOT_FOUND' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/999');
+      expect(res.status).toBe(404);
+    });
+
+    it('maps upstream error to 502', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Upstream failed', code: 'UPSTREAM_ERROR' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123');
+      expect(res.status).toBe(502);
+    });
+
+    it('maps client abort to 499', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Aborted', code: 'CANCELLED' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123');
+      expect(res.status).toBe(499);
+    });
+
+    it('maps timeout to 504', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Timeout', code: 'TIMEOUT' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123');
+      expect(res.status).toBe(504);
+    });
+
+    it('validates subjectId parameter', async () => {
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/');
+      expect(res.status).toBe(404);
+    });
+  });
+
+  describe('GET /stream/:subjectId (episode with season/episode)', () => {
+    it('returns an episode stream with season and episode params', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: true, data: episodeStreamResponse });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123?season=1&episode=2');
+      expect(res.status).toBe(200);
+      expect(res.json.success).toBe(true);
+      expect(res.json.data.url).toBe('https://cdn.example.com/episode2.m3u8');
+      expect(hoisted.getMovieboxStream).toHaveBeenCalledWith('123', expect.objectContaining({ season: 1, episode: 2 }));
+    });
+
+    it('returns episode stream without season/episode params (defaults)', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: true, data: episodeStreamResponse });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123');
+      expect(res.status).toBe(200);
+      expect(hoisted.getMovieboxStream).toHaveBeenCalledWith('123', expect.objectContaining({ season: undefined, episode: undefined, quality: undefined }));
+    });
+
+    it('maps missing episode stream to 404', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Not found', code: 'NOT_FOUND' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123?season=1&episode=5');
+      expect(res.status).toBe(404);
+    });
+
+    it('maps upstream error to 502 for episode', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Python error', code: 'MOVIEBOX_ERROR' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123?season=1&episode=1');
+      expect(res.status).toBe(502);
+    });
+
+    it('maps timeout to 504 for episode', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Timeout', code: 'TIMEOUT' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123?season=1&episode=1');
+      expect(res.status).toBe(504);
+    });
+
+    it('maps client abort to 499 for episode', async () => {
+      hoisted.getMovieboxStream.mockResolvedValue({ ok: false, error: 'Aborted', code: 'CANCELLED' });
+      server = startApp();
+      const res = await request(server, '/api/moviebox/stream/123?season=1&episode=1');
+      expect(res.status).toBe(499);
+    });
+
+    it('handles multiple episode switches with different params', async () => {
+      hoisted.getMovieboxStream
+        .mockResolvedValueOnce({ ok: true, data: { ...episodeStreamResponse, url: 'https://cdn.example.com/ep1.m3u8' } })
+        .mockResolvedValueOnce({ ok: true, data: { ...episodeStreamResponse, url: 'https://cdn.example.com/ep2.m3u8' } })
+        .mockResolvedValueOnce({ ok: true, data: { ...episodeStreamResponse, url: 'https://cdn.example.com/ep3.m3u8' } });
+
+      server = startApp();
+
+      const res1 = await request(server, '/api/moviebox/stream/123?season=1&episode=1');
+      expect(res1.status).toBe(200);
+      expect(res1.json.data.url).toBe('https://cdn.example.com/ep1.m3u8');
+
+      const res2 = await request(server, '/api/moviebox/stream/123?season=1&episode=2');
+      expect(res2.status).toBe(200);
+      expect(res2.json.data.url).toBe('https://cdn.example.com/ep2.m3u8');
+
+      const res3 = await request(server, '/api/moviebox/stream/123?season=2&episode=1');
+      expect(res3.status).toBe(200);
+      expect(res3.json.data.url).toBe('https://cdn.example.com/ep3.m3u8');
+
+      expect(hoisted.getMovieboxStream).toHaveBeenCalledTimes(3);
+    });
   });
 });

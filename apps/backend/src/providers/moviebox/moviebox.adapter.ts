@@ -8,6 +8,7 @@ import type {
   MovieboxLanguage,
   MovieboxSeason,
   MovieboxSection,
+  MovieboxStream,
 } from './moviebox.types';
 
 /**
@@ -226,4 +227,121 @@ export function normalizeEpisodes(raw: unknown): MovieboxEpisodesResult {
     seasons.push({ seasonNumber, episodes });
   }
   return { seasons };
+}
+
+type MovieboxSubtitle = NonNullable<MovieboxStream['subtitles']>[number];
+
+function normalizeSubtitles(raw: unknown): MovieboxSubtitle[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MovieboxSubtitle[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const sub = entry as Record<string, unknown>;
+    const url = asString(sub.url);
+    if (!url) continue;
+    const lang =
+      asString(sub.lang) ||
+      asString(sub.language) ||
+      asString(sub.lan) ||
+      asString(sub.lanName) ||
+      asString(sub.label) ||
+      'unknown';
+    const label = asString(sub.label) || asString(sub.lanName) || asString(sub.name) || lang;
+    const track: MovieboxSubtitle = { url, lang, label };
+    if (sub.default === true) track.default = true;
+    out.push(track);
+  }
+  return out;
+}
+
+function normalizeStringRecord(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string') out[key] = value;
+    else if (typeof value === 'number') out[key] = String(value);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeQualityList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry === 'string' && entry) out.push(entry);
+    else if (typeof entry === 'number') out.push(String(entry));
+    else if (entry && typeof entry === 'object') {
+      const q = asString((entry as Record<string, unknown>).quality) ||
+        asString((entry as Record<string, unknown>).resolution);
+      if (q) out.push(q);
+    }
+  }
+  return out;
+}
+
+/**
+ * Stream: Python `/stream/{id}` returns a flat object
+ * `{url,cookie,duration,subtitles,subtitle_url,isHls,streamId,qualityList,
+ * episode,season,referer,headers}` (no envelope). Also accepts a legacy
+ * `{code,data}` wrapper. Returns null when there is no playable URL.
+ */
+export function normalizeStream(
+  raw: unknown,
+  subjectId = '',
+  options: { season?: number; episode?: number; quality?: string } = {},
+): MovieboxStream | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const envelope = raw as Record<string, unknown>;
+  let src = envelope;
+  if (envelope.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data)) {
+    src = envelope.data as Record<string, unknown>;
+  }
+
+  const url = asString(src.url);
+  if (!url) return null;
+
+  const headers = normalizeStringRecord(src.headers);
+  const qualityList = normalizeQualityList(src.qualityList);
+  const isHls =
+    typeof src.isHls === 'boolean'
+      ? src.isHls
+      : typeof src.isM3U8 === 'boolean'
+        ? src.isM3U8
+        : url.toLowerCase().includes('.m3u8');
+  const referer =
+    asString(src.referer) ||
+    asString(src.referrer) ||
+    headers?.Referer ||
+    headers?.referer ||
+    headers?.referrer ||
+    '';
+  const subtitleUrlRaw = asString(src.subtitle_url) || asString(src.subtitleUrl);
+  const duration = normalizeNullableNumber(src.duration);
+  const season = normalizeNullableNumber(src.season) ?? options.season;
+  const episode = normalizeNullableNumber(src.episode) ?? options.episode;
+  const streamId = asString(src.streamId) || asString(src.id) || null;
+
+  const stream: MovieboxStream = {
+    url,
+    quality: asString(src.quality) || options.quality || 'auto',
+    isM3U8: isHls,
+    isHls,
+    headers,
+    subtitles: normalizeSubtitles(src.subtitles),
+    referrer: referer,
+    referer,
+    sourceLabel: asString(src.sourceLabel) || 'MovieBox',
+    audio: src.audio === 'dub' ? 'dub' : 'sub',
+    cookie: asString(src.cookie) || headers?.Cookie || headers?.cookie || '',
+    qualityList,
+    source: 'moviebox',
+    detailPath: subjectId || asString(src.detailPath) || asString(src.subjectId) || '',
+    subtitleUrl: subtitleUrlRaw || null,
+    subtitle_url: subtitleUrlRaw || null,
+    streamId,
+  };
+  if (duration != null) stream.duration = duration;
+  if (season != null) stream.season = season;
+  if (episode != null) stream.episode = episode;
+  return stream;
 }

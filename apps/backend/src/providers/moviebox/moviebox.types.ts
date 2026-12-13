@@ -26,6 +26,21 @@ export interface MovieboxSearchItem extends ProviderSearchResult {
 export interface MovieboxStream extends StreamSource {
   source: 'moviebox';
   detailPath: string;
+  isHls: boolean;
+  qualityList: string[];
+  cookie: string;
+  referrer: string;
+  /** Python `/stream` spelling of `referrer`; frontend consumes this name. */
+  referer: string;
+  sourceLabel: string;
+  audio: 'sub' | 'dub';
+  /** Python `/stream` metadata, when present. */
+  duration?: number;
+  subtitleUrl?: string | null;
+  subtitle_url?: string | null;
+  streamId?: string | null;
+  season?: number;
+  episode?: number;
 }
 
 /**

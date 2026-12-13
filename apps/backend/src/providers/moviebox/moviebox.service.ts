@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { env } from '../../config/env';
 import {
   normalizeDetail,
@@ -6,6 +7,7 @@ import {
   normalizeItem,
   normalizeSearch,
   normalizeSections,
+  normalizeStream,
 } from './moviebox.adapter';
 import type {
   MovieboxDetail,
@@ -15,6 +17,7 @@ import type {
   MovieboxProviderResult,
   MovieboxSearchItem,
   MovieboxSection,
+  MovieboxStream,
 } from './moviebox.types';
 
 const PYTHON_API_BASE = env.MOVIEBOX_API_URL;
@@ -32,7 +35,11 @@ const RETRY_BASE_DELAY_MS = env.MOVIEBOX_RETRY_BASE_DELAY_MS;
  */
 const inflight = new Map<string, Promise<unknown>>();
 
-function sleep(ms: number): Promise<void> {
+/**
+ * Internal utility functions exported for testing.
+ * @internal
+ */
+export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -40,12 +47,44 @@ function validationError(message: string): MovieboxProviderResult<never> {
   return { ok: false, error: message, code: 'VALIDATION_ERROR' };
 }
 
+function abortError(): Error & { code?: MovieboxErrorCode } {
+  const err = new Error('The operation was aborted') as Error & { code?: MovieboxErrorCode };
+  err.name = 'AbortError';
+  err.code = 'CANCELLED';
+  return err;
+}
+
+function timeoutError(timeoutMs: number): Error & { code?: MovieboxErrorCode } {
+  const err = new Error(
+    `MovieBox upstream timeout after ${timeoutMs}ms`,
+  ) as Error & { code?: MovieboxErrorCode };
+  err.name = 'TimeoutError';
+  err.code = 'TIMEOUT';
+  return err;
+}
+
 function failureResult(
   error: unknown,
   code?: MovieboxErrorCode,
+  signal?: AbortSignal,
 ): MovieboxProviderResult<never> {
-  const err = error as Error;
-  return { ok: false, error: err?.message ?? String(error), code: code ?? 'MOVIEBOX_ERROR' };
+  const err = error as (Error & { code?: MovieboxErrorCode }) | undefined;
+  const message = err?.message ?? String(error);
+  if (code) return { ok: false, error: message, code };
+  if (err?.code === 'TIMEOUT' || err?.code === 'CANCELLED') {
+    return { ok: false, error: message, code: err.code };
+  }
+  if (signal?.aborted || err?.name === 'AbortError') {
+    return { ok: false, error: message, code: 'CANCELLED' };
+  }
+  if (err?.name === 'TimeoutError' || /timed?\s*out|timeout/i.test(message)) {
+    return { ok: false, error: message, code: 'TIMEOUT' };
+  }
+  const statusMatch = message.match(/http (\d{3})/i);
+  if (statusMatch && Number(statusMatch[1]) === 404) {
+    return { ok: false, error: message, code: 'NOT_FOUND' };
+  }
+  return { ok: false, error: message, code: 'MOVIEBOX_ERROR' };
 }
 
 function upstreamError(status: number): Error {
@@ -57,8 +96,9 @@ function upstreamError(status: number): Error {
  *
  * Transient: timeouts, aborts, ETIMEDOUT, 5xx upstream responses.
  * Permanent: 4xx validation/not-found errors, non-network errors.
+ * @internal
  */
-function isTransientError(error: unknown): boolean {
+export function isTransientError(error: unknown): boolean {
   const err = error as Error;
   const msg = String(err?.message ?? error).toLowerCase();
 
@@ -66,8 +106,10 @@ function isTransientError(error: unknown): boolean {
   if (
     msg.includes('aborted') ||
     msg.includes('timeout') ||
+    msg.includes('timed out') ||
     msg.includes('etimedout') ||
-    err.name === 'AbortError'
+    err.name === 'AbortError' ||
+    err.name === 'TimeoutError'
   ) {
     return true;
   }
@@ -87,8 +129,9 @@ function isTransientError(error: unknown): boolean {
  *
  * Only transient errors are retried. Permanent errors (validation, 404,
  * 4xx) are thrown immediately without retrying.
+ * @internal
  */
-async function fetchWithRetry(
+export async function fetchWithRetry(
   fn: () => Promise<unknown>,
   options: {
     maxAttempts: number;
@@ -103,6 +146,7 @@ async function fetchWithRetry(
     } catch (error) {
       lastError = error;
       const isLast = attempt === options.maxAttempts - 1;
+      if ((error as { code?: string })?.code === 'CANCELLED') throw error;
       if (isLast || !isTransientError(error)) throw error;
       // Exponential backoff: baseDelay * 2^attempt
       await sleep(options.baseDelayMs * Math.pow(2, attempt));
@@ -113,8 +157,9 @@ async function fetchWithRetry(
 
 /**
  * Deduplicate concurrent requests for the same key.
+ * @internal
  */
-async function dedupe<T>(
+export async function dedupe<T>(
   key: string,
   fn: () => Promise<T>,
 ): Promise<T> {
@@ -126,6 +171,43 @@ async function dedupe<T>(
   });
   inflight.set(key, promise);
   return promise;
+}
+
+/** TTL cache for normalized stream URLs (short-lived signed URLs). */
+export const STREAM_CACHE_TTL_MS = 5 * 60 * 1000;
+const streamCache = new Map<string, { data: MovieboxStream; expiresAt: number }>();
+
+export function clearMovieboxStreamCache(): void {
+  streamCache.clear();
+}
+
+function cookieCacheKey(cookie?: string): string {
+  if (!cookie) return 'anon';
+  return createHash('sha256').update(cookie).digest('hex').slice(0, 16);
+}
+
+/**
+ * Race a shared (deduped) promise against one caller's signal. Aborting one
+ * caller rejects only that caller with CANCELLED; the shared upstream
+ * request keeps running for other callers with the same key.
+ */
+async function withCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) throw abortError();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /**
@@ -145,7 +227,11 @@ async function fetchJson(
   const { timeoutMs = CATALOGUE_TIMEOUT_MS, cookie, signal } = options;
 
   const controller = new AbortController();
-  const timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   let externalListener: (() => void) | null = null;
   if (signal) {
@@ -174,6 +260,10 @@ async function fetchJson(
     });
     if (!res.ok) throw upstreamError(res.status);
     return (await res.json()) as unknown;
+  } catch (error) {
+    if (timedOut) throw timeoutError(timeoutMs);
+    if (signal?.aborted) throw abortError();
+    throw error;
   } finally {
     cleanup();
   }
@@ -393,3 +483,133 @@ export async function searchSeries(
 
 // Re-exported for callers that only need the normalized single item.
 export { normalizeItem };
+
+// ---------------------------------------------------------------------------
+// Stream endpoints
+// ---------------------------------------------------------------------------
+
+export interface MovieboxStreamOptions {
+  cookie?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  season?: number;
+  episode?: number;
+  quality?: string;
+  /** Python `/stream` query param name. */
+  resource_id?: string;
+  /** Camel-case alias for `resource_id`. */
+  resourceId?: string;
+}
+
+type StreamOptions = MovieboxStreamOptions;
+
+type EpisodeStreamOptions = MovieboxStreamOptions;
+
+/**
+ * Fetch a stream from the Python MovieBox API (`/stream/{subjectId}`).
+ * Handles movies and episodes: pass `season`/`episode` for episodes and
+ * optional `quality`/`resource_id`. Cookie is forwarded to Python and is
+ * part of the dedupe/cache key; each caller races the shared upstream
+ * request against its own signal (per-caller AbortController semantics).
+ */
+export async function getMovieboxStream(
+  subjectId: string,
+  options: MovieboxStreamOptions = {},
+): Promise<MovieboxProviderResult<MovieboxStream>> {
+  if (!subjectId || !subjectId.trim()) {
+    return validationError('subjectId is required');
+  }
+
+  const trimmed = subjectId.trim();
+  const season =
+    options.season !== undefined && Number.isFinite(options.season) ? options.season : undefined;
+  const episode =
+    options.episode !== undefined && Number.isFinite(options.episode)
+      ? options.episode
+      : undefined;
+  const resourceId = options.resource_id ?? options.resourceId;
+  const params = new URLSearchParams();
+  if (season !== undefined) params.set('season', String(season));
+  if (episode !== undefined) params.set('episode', String(episode));
+  if (options.quality) params.set('quality', options.quality);
+  if (resourceId) params.set('resource_id', String(resourceId));
+  const query = params.toString();
+  const path = `/stream/${encodeURIComponent(trimmed)}${query ? `?${query}` : ''}`;
+
+  // Cookie-isolated key: different sessions may resolve different URLs.
+  const cacheKey = `stream:${cookieCacheKey(options.cookie)}:${trimmed}:${query}`;
+
+  try {
+    if (options.signal?.aborted) throw abortError();
+
+    const cached = streamCache.get(cacheKey);
+    if (cached) {
+      if (cached.expiresAt > Date.now()) return { ok: true, data: cached.data };
+      streamCache.delete(cacheKey);
+    }
+
+    const raw = await withCallerSignal(
+      dedupe(cacheKey, () =>
+        // No caller signal on the shared request: one caller aborting must
+        // not cancel the upstream fetch for other waiters.
+        fetchWithRetry(
+          () =>
+            fetchJson(path, {
+              timeoutMs: options.timeoutMs ?? DETAIL_TIMEOUT_MS,
+              cookie: options.cookie,
+            }),
+          {
+            maxAttempts: RETRY_MAX_ATTEMPTS,
+            baseDelayMs: RETRY_BASE_DELAY_MS,
+            endpoint: 'stream',
+          },
+        ),
+      ),
+      options.signal,
+    );
+
+    // Legacy `{code,data}` envelope (real Python `/stream` is flat).
+    const envelope = raw as Record<string, unknown>;
+    if (
+      envelope &&
+      typeof envelope === 'object' &&
+      'code' in envelope &&
+      envelope.code !== 0 &&
+      !('url' in envelope)
+    ) {
+      const msg = String(envelope.msg ?? envelope.error ?? envelope.message ?? 'Stream not found');
+      const code = envelope.code === 1 ? 'NOT_FOUND' : 'MOVIEBOX_ERROR';
+      return { ok: false, error: msg, code: code as MovieboxErrorCode };
+    }
+
+    const stream = normalizeStream(raw, trimmed, {
+      season,
+      episode,
+      quality: options.quality,
+    });
+    if (!stream) return { ok: false, error: 'Stream not found', code: 'NOT_FOUND' };
+
+    streamCache.set(cacheKey, { data: stream, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
+    return { ok: true, data: stream };
+  } catch (error) {
+    return failureResult(error, undefined, options.signal);
+  }
+}
+
+/** Backwards-compatible movie-stream alias. */
+export async function getMovieStream(
+  subjectId: string,
+  options: StreamOptions = {},
+): Promise<MovieboxProviderResult<MovieboxStream>> {
+  return getMovieboxStream(subjectId, options);
+}
+
+/**
+ * Fetch an episode stream from the Python MovieBox API.
+ */
+export async function getEpisodeStream(
+  subjectId: string,
+  options: EpisodeStreamOptions = {},
+): Promise<MovieboxProviderResult<MovieboxStream>> {
+  return getMovieboxStream(subjectId, options);
+}
