@@ -74,7 +74,10 @@ export interface MovieboxEpisodesResult {
 
 export interface MovieboxStream {
   url: string;
+  /** Media proxy URL for non-HLS playback (backend-provided). */
+  proxiedUrl?: string;
   isHls: boolean;
+  isM3U8?: boolean;
   cookie?: string;
   referer?: string;
   /** Backend alias for `referer` (`StreamSource.referrer`); service normalizes both. */

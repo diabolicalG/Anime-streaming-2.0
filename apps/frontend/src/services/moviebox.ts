@@ -54,6 +54,7 @@ export const movieboxApi = {
     const referer = raw.referer || raw.referrer || undefined;
     return {
       ...raw,
+      proxiedUrl: raw.proxiedUrl,
       referer,
       referrer: referer,
       isHls:

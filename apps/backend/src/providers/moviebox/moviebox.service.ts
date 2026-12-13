@@ -211,6 +211,60 @@ async function withCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): P
 }
 
 /**
+ * Server-side guest-session jar. The Python service only sets `session_id`
+ * on some endpoints (e.g. /trending, /search); reusing it on every upstream
+ * request avoids a new guest visitor_login per request.
+ */
+let guestSessionId: string | null = null;
+
+export function clearMovieboxGuestSession(): void {
+  guestSessionId = null;
+}
+
+function captureGuestSession(headers: unknown): void {
+  try {
+    const h = headers as
+      | {
+          get?: (name: string) => string | null;
+          getSetCookie?: () => string[];
+          [key: string]: unknown;
+        }
+      | undefined;
+    if (!h) return;
+    let values: string[] = [];
+    if (typeof h.getSetCookie === 'function') {
+      const arr = h.getSetCookie();
+      if (Array.isArray(arr)) values = arr;
+    }
+    if (values.length === 0 && typeof h.get === 'function') {
+      const single = h.get('set-cookie');
+      if (single) values = [single];
+    }
+    if (values.length === 0) {
+      const plain = h['set-cookie'] ?? h['Set-Cookie'];
+      if (typeof plain === 'string' && plain) values = [plain];
+    }
+    for (const value of values) {
+      const match = value.match(/(?:^|[,;]\s*)session_id=([^;,\s]*)/);
+      if (match) guestSessionId = match[1].replace(/^"|"$/g, '') || null;
+    }
+  } catch {
+    // Mocked fetch responses may lack a usable headers API.
+  }
+}
+
+function outgoingCookie(callerCookie?: string): string | undefined {
+  if (callerCookie && /(?:^|[,;]\s*)session_id=[^;,\s]+/.test(callerCookie)) {
+    return callerCookie;
+  }
+  if (guestSessionId) {
+    const jarCookie = `session_id=${guestSessionId}`;
+    return callerCookie ? `${callerCookie}; ${jarCookie}` : jarCookie;
+  }
+  return callerCookie;
+}
+
+/**
  * Fetch JSON from the Python MovieBox API with bounded timeout, cookie
  * forwarding, and client-cancellation support.
  *
