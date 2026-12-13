@@ -1,5 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Expand, SkipBack, SkipForward } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  Volume1,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  RotateCcw,
+  RotateCw,
+  Captions,
+  AudioLines,
+  PictureInPicture2,
+  Settings2,
+  Check,
+} from 'lucide-react';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
@@ -139,7 +154,6 @@ export function VideoPlayer({
   const el = videoRef.current;
   const duration = el?.duration || 0;
   const currentTime = el?.currentTime || 0;
-  const isMobile = mobile.isMobile;
   const progressPercent =
     duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
@@ -292,11 +306,13 @@ export function VideoPlayer({
 
     const handlePause = () => {
       setPlaying(false);
+      setControlsVisible(true);
       callbacksRef.current.onPause?.();
     };
 
     const handleEnded = () => {
       setPlaying(false);
+      setControlsVisible(true);
       callbacksRef.current.onEnded?.();
     };
 
@@ -577,36 +593,79 @@ export function VideoPlayer({
     // button stays hidden on a new episode even though the new video is paused.
     setPlaying(false);
     setIsBuffering(false);
+    setControlsVisible(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceUrl, setPlaying]);
 
   // =========================================================================
-  // Controls visibility (auto-hide on desktop)
+  // Controls visibility
+  // Controls stay visible while paused, buffering, ended, or while a menu is
+  // open. During normal playback they fade after inactivity and reappear when
+  // the surface is touched, clicked, moved over, focused, or controlled by keyboard.
   // =========================================================================
 
-  const resetControlsTimer = useCallback(() => {
+  const suppressNextVideoClickRef = useRef(false);
+  const touchRevealOnlyRef = useRef(false);
+
+  const clearControlsHideTimer = useCallback(() => {
     if (controlsHideTimer.current) {
       clearTimeout(controlsHideTimer.current);
       controlsHideTimer.current = null;
     }
-    if (!isMobile) {
-      setControlsVisible(true);
+  }, []);
+
+  const pokeControls = useCallback(() => {
+    setControlsVisible(true);
+    clearControlsHideTimer();
+    if (isPlaying && !isBuffering && !openMenu) {
       controlsHideTimer.current = setTimeout(() => setControlsVisible(false), 3000);
     }
-  }, [isMobile]);
+  }, [clearControlsHideTimer, isBuffering, isPlaying, openMenu]);
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    container.addEventListener('mousemove', resetControlsTimer);
-    container.addEventListener('mouseleave', resetControlsTimer);
-    return () => {
-      container.removeEventListener('mousemove', resetControlsTimer);
-      container.removeEventListener('mouseleave', resetControlsTimer);
-      if (controlsHideTimer.current) clearTimeout(controlsHideTimer.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoRef.current, resetControlsTimer]);
+    clearControlsHideTimer();
+    if (controlsVisible && isPlaying && !isBuffering && !openMenu) {
+      controlsHideTimer.current = setTimeout(() => setControlsVisible(false), 3000);
+    }
+    return clearControlsHideTimer;
+  }, [clearControlsHideTimer, controlsVisible, isBuffering, isPlaying, openMenu]);
+
+  const handleMouseLeave = useCallback(() => {
+    clearControlsHideTimer();
+    if (isPlaying && !isBuffering && !openMenu) {
+      setControlsVisible(false);
+    }
+  }, [clearControlsHideTimer, isBuffering, isPlaying, openMenu]);
+
+  const handleTouchStart = useCallback(
+    (event: React.TouchEvent<HTMLDivElement>) => {
+      touchRevealOnlyRef.current = !controlsVisible;
+      pokeControls();
+      mobile.onTouchStart(event as unknown as React.TouchEvent<HTMLVideoElement>);
+    },
+    [controlsVisible, mobile, pokeControls],
+  );
+
+  const handleTouchEnd = useCallback(
+    (event: React.TouchEvent<HTMLDivElement>) => {
+      if (touchRevealOnlyRef.current) {
+        suppressNextVideoClickRef.current = true;
+        touchRevealOnlyRef.current = false;
+      }
+      pokeControls();
+      mobile.onTouchEnd(event as unknown as React.TouchEvent<HTMLVideoElement>);
+    },
+    [mobile, pokeControls],
+  );
+
+  const handleVideoClick = useCallback(() => {
+    if (suppressNextVideoClickRef.current) {
+      suppressNextVideoClickRef.current = false;
+      return;
+    }
+    pokeControls();
+    void togglePlay();
+  }, [pokeControls, togglePlay]);
 
   // =========================================================================
   // Fullscreen / PiP
@@ -702,6 +761,9 @@ export function VideoPlayer({
         event.target instanceof HTMLTextAreaElement
       )
         return;
+      const handledCodes = ['Space', 'KeyK', 'ArrowLeft', 'ArrowRight', 'KeyM', 'KeyF', 'KeyJ'];
+      if (!handledCodes.includes(event.code)) return;
+      pokeControls();
       switch (event.code) {
         case 'Space':
         case 'KeyK':
@@ -735,7 +797,7 @@ export function VideoPlayer({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [togglePlay, seekBy, mobile.enterPip, toggleFullscreen]);
+  }, [togglePlay, seekBy, mobile.enterPip, toggleFullscreen, pokeControls]);
 
   // =========================================================================
   // Render
@@ -757,9 +819,15 @@ export function VideoPlayer({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full aspect-video bg-black group subtitle-style-${subtitleStyle}`}
-      onTouchStart={(e) => mobile.onTouchStart(e as any)}
-      onTouchEnd={(e) => mobile.onTouchEnd(e as any)}
+      className={`kuro-video-player relative w-full aspect-video bg-black group subtitle-style-${subtitleStyle}`}
+      onPointerDown={pokeControls}
+      onPointerMove={(e) => {
+        if (e.pointerType !== 'touch') pokeControls();
+      }}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      onMouseLeave={handleMouseLeave}
+      onFocusCapture={pokeControls}
     >
       {/* Video element — no native controls; we provide our own. */}
       <video
@@ -767,7 +835,7 @@ export function VideoPlayer({
         className="w-full h-full block"
         playsInline
         crossOrigin="anonymous"
-        onClick={togglePlay}
+        onClick={handleVideoClick}
         onDoubleClick={toggleFullscreen}
       >
         {nativeSubtitleTracks.map((track) => (
@@ -792,7 +860,7 @@ export function VideoPlayer({
             void play();
           }}
           aria-label="Play"
-          className="absolute left-1/2 top-1/2 z-30 flex h-24 w-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-2xl transition-opacity"
+          className="kuro-video-central-play absolute left-1/2 top-1/2 z-30 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full shadow-2xl transition-transform"
         >
           <Play size={ICON_SIZE} fill="currentColor" />
         </button>
@@ -810,16 +878,15 @@ export function VideoPlayer({
 
       {/* Control bar — hidden after inactivity on desktop, always on mobile. */}
       <div
-        className={`absolute inset-x-0 bottom-0 z-30 px-4 pb-4 pt-2 ${
-          controlsVisible || isMobile
-            ? 'opacity-100 pointer-events-auto transition-opacity duration-300'
-            : 'opacity-0 pointer-events-none transition-opacity duration-300'
+        className={`kuro-video-controls absolute inset-x-0 bottom-0 z-30 ${
+          controlsVisible ? 'is-visible' : 'is-hidden'
         }`}
       >
         {/* Background gradient for readability. */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent pointer-events-none" />
+        <div className="kuro-video-controls-gradient" />
 
-        <div className="relative flex items-center gap-3 max-w-[1200px] mx-auto">
+        <div className="kuro-video-control-row">
+          <div className="kuro-video-control-group">
           {/* Play / Pause. */}
           <button
             type="button"
@@ -828,7 +895,7 @@ export function VideoPlayer({
               void togglePlay();
             }}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-black hover:bg-white transition-colors"
+            className="kuro-video-control-button kuro-video-play-button"
           >
             {isPlaying ? (
               <Pause size={ICON_SIZE} fill="currentColor" />
@@ -837,12 +904,78 @@ export function VideoPlayer({
             )}
           </button>
 
+          {/* Skip back / forward. */}
+          <button
+            type="button"
+            onClick={() => void seekBy(-10)}
+            aria-label="Skip back 10 seconds"
+            className="kuro-video-control-button kuro-video-skip-button"
+          >
+            <RotateCcw size={18} />
+            <span>10</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void seekBy(10)}
+            aria-label="Skip forward 10 seconds"
+            className="kuro-video-control-button kuro-video-skip-button"
+          >
+            <RotateCw size={18} />
+            <span>10</span>
+          </button>
+
+          {/* Volume. */}
+          <div className="kuro-video-volume">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleVolumeClick();
+              }}
+              aria-label={isMuted ? 'Unmute' : 'Mute'}
+              className="kuro-video-control-button"
+            >
+              {isMuted || savedVolume === 0 ? (
+                <VolumeX size={ICON_SIZE} fill="currentColor" />
+              ) : savedVolume <= 0.5 ? (
+                <Volume1 size={ICON_SIZE} fill="currentColor" />
+              ) : (
+                <Volume2 size={ICON_SIZE} fill="currentColor" />
+              )}
+            </button>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={isMuted ? 0 : savedVolume}
+              onChange={handleVolumeChangeInput}
+              aria-label="Volume"
+              className="kuro-video-volume-input"
+            />
+          </div>
+
+          {/* Time display. */}
+          <span className="kuro-video-time">
+            {currentTime > 0
+              ? `${Math.floor(currentTime / 60)}:${String(
+                  Math.floor(currentTime % 60)
+                ).padStart(2, '0')}`
+              : '0:00'}
+            <span aria-hidden="true"> / </span>
+            {duration > 0
+              ? `${Math.floor(duration / 60)}:${String(
+                  Math.floor(duration % 60)
+                ).padStart(2, '0')}`
+              : '0:00'}
+          </span>
+          </div>
+
           {/* Progress bar. */}
           <div
-            className="relative flex-1 min-w-0"
+            className="kuro-video-progress"
             onClick={handleProgressClick}
             onMouseMove={(e: React.MouseEvent<HTMLDivElement>) => {
-              if (!seekTooltip) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = e.clientX - rect.left;
               const fraction = Math.max(0, Math.min(1, x / rect.width));
@@ -857,15 +990,13 @@ export function VideoPlayer({
               max={duration > 0 ? 100 : 100}
               value={progressPercent}
               onChange={handleProgressChange}
-              className="w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500"
-            />
-            <div
-              className="absolute top-0 left-0 h-1 bg-indigo-500 rounded-lg pointer-events-none"
-              style={{ width: `${progressPercent}%` }}
+              aria-label="Seek"
+              className="kuro-video-progress-input"
+              style={{ '--kuro-progress-percent': `${progressPercent}%` } as React.CSSProperties}
             />
             {seekTooltip && (
               <div
-                className="absolute -top-8 flex items-center gap-1 px-2 py-1 rounded bg-black/90 text-white text-xs pointer-events-none whitespace-nowrap"
+                className="kuro-video-seek-tooltip"
                 style={{
                   left: seekTooltip.x,
                   transform: 'translateX(-50%)',
@@ -880,68 +1011,7 @@ export function VideoPlayer({
             )}
           </div>
 
-          {/* Time display. */}
-          <span className="text-xs text-gray-300 w-16 text-right tabular-nums">
-            {currentTime > 0
-              ? `${Math.floor(currentTime / 60)}:${String(
-                  Math.floor(currentTime % 60)
-                ).padStart(2, '0')}`
-              : '0:00'}
-          </span>
-          <span className="text-xs text-gray-500 w-16 text-right tabular-nums">
-            {duration > 0
-              ? `-${Math.floor((duration - currentTime) / 60)}:${String(
-                  Math.floor((duration - currentTime) % 60)
-                ).padStart(2, '0')}`
-              : '-0:00'}
-          </span>
-
-          {/* Skip back / forward. */}
-          <button
-            type="button"
-            onClick={() => void seekBy(-10)}
-            aria-label="Skip back 10 seconds"
-            className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
-          >
-            <SkipBack size={ICON_SIZE} fill="currentColor" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void seekBy(10)}
-            aria-label="Skip forward 10 seconds"
-            className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
-          >
-            <SkipForward size={ICON_SIZE} fill="currentColor" />
-          </button>
-
-          {/* Volume. */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                void handleVolumeClick();
-              }}
-              aria-label={isMuted ? 'Unmute' : 'Mute'}
-              className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
-            >
-              {isMuted ? (
-                <VolumeX size={ICON_SIZE} fill="currentColor" />
-              ) : (
-                <Volume2 size={ICON_SIZE} fill="currentColor" />
-              )}
-            </button>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={isMuted ? 0 : savedVolume}
-              onChange={handleVolumeChangeInput}
-              className="absolute bottom-[-28px] right-1/2 w-24 h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-indigo-500 translate-x-1/2 mb-2 opacity-0 group-hover:opacity-100 transition-opacity"
-            />
-          </div>
-
+          <div className="kuro-video-control-group kuro-video-control-group-end">
           {/* Quality selector. */}
           {levels.length > 0 && (
             <div className="relative group">
@@ -949,33 +1019,37 @@ export function VideoPlayer({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setOpenMenu('quality');
+                  setOpenMenu((current) => (current === 'quality' ? null : 'quality'));
                 }}
                 aria-label="Quality"
-                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'quality'}
+                className={`kuro-video-control-button ${openMenu === 'quality' ? 'is-active' : ''}`}
               >
-                <Expand size={ICON_SIZE} fill="currentColor" />
+                <Settings2 size={ICON_SIZE} />
               </button>
               {openMenu === 'quality' && (
-                <div className="absolute bottom-full right-0 mb-2 w-24 bg-surface border border-border-subtle rounded-card shadow-xl py-1 z-40">
-                  {qualityOptions.map((q) => (
-                    <button
-                      key={q.label}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setQuality(q.label === 'auto' ? 'auto' : q.label);
-                        setOpenMenu(null);
-                      }}
-                      className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
-                        quality === (q.label === 'auto' ? 'auto' : q.label)
-                          ? 'bg-accent text-white'
-                          : 'text-gray-300 hover:bg-white/10'
-                      }`}
-                    >
-                      {q.label}
-                    </button>
-                  ))}
+                <div className="kuro-video-menu" role="menu" aria-label="Quality">
+                  {qualityOptions.map((q) => {
+                    const isActive = quality === (q.label === 'auto' ? 'auto' : q.label);
+                    return (
+                      <button
+                        key={q.label}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isActive}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQuality(q.label === 'auto' ? 'auto' : q.label);
+                          setOpenMenu(null);
+                        }}
+                        className={`kuro-video-menu-item ${isActive ? 'is-active' : ''}`}
+                      >
+                        <span>{q.label}</span>
+                        {isActive && <Check size={14} />}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -988,29 +1062,30 @@ export function VideoPlayer({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setOpenMenu('subtitle');
+                  setOpenMenu((current) => (current === 'subtitle' ? null : 'subtitle'));
                 }}
                 aria-label="Subtitles"
-                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'subtitle'}
+                className={`kuro-video-control-button ${openMenu === 'subtitle' || currentSubtitle ? 'is-active' : ''}`}
               >
-                <SkipForward size={ICON_SIZE} fill="currentColor" />
+                <Captions size={ICON_SIZE} />
               </button>
               {openMenu === 'subtitle' && (
-                <div className="absolute bottom-full right-0 mb-2 w-48 bg-surface border border-border-subtle rounded-card shadow-xl py-1 z-40">
+                <div className="kuro-video-menu kuro-video-menu-wide" role="menu" aria-label="Subtitles">
                   <button
                     type="button"
+                    role="menuitemradio"
+                    aria-checked={!currentSubtitle}
                     onClick={(e) => {
                       e.stopPropagation();
                       selectSubtitle(null);
                       setOpenMenu(null);
                     }}
-                    className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
-                      !currentSubtitle
-                        ? 'bg-accent text-white'
-                        : 'text-gray-300 hover:bg-white/10'
-                    }`}
+                    className={`kuro-video-menu-item ${!currentSubtitle ? 'is-active' : ''}`}
                   >
-                    Off
+                    <span>Off</span>
+                    {!currentSubtitle && <Check size={14} />}
                   </button>
                   {allSubtitleTracks
                     .filter(
@@ -1019,25 +1094,28 @@ export function VideoPlayer({
                           (x) => x.lang === t.lang && x.label === t.label
                         ) === i
                     )
-                    .map((track) => (
-                      <button
-                        key={`${track.lang}-${track.label}`}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          selectSubtitle(track);
-                          setOpenMenu(null);
-                        }}
-                        className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
-                          currentSubtitle?.lang === track.lang &&
-                          currentSubtitle?.label === track.label
-                            ? 'bg-accent text-white'
-                            : 'text-gray-300 hover:bg-white/10'
-                        }`}
-                      >
-                        {track.label || track.lang}
-                      </button>
-                    ))}
+                    .map((track) => {
+                      const isActive =
+                        currentSubtitle?.lang === track.lang &&
+                        currentSubtitle?.label === track.label;
+                      return (
+                        <button
+                          key={`${track.lang}-${track.label}`}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isActive}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectSubtitle(track);
+                            setOpenMenu(null);
+                          }}
+                          className={`kuro-video-menu-item ${isActive ? 'is-active' : ''}`}
+                        >
+                          <span>{track.label || track.lang}</span>
+                          {isActive && <Check size={14} />}
+                        </button>
+                      );
+                    })}
                 </div>
               )}
             </div>
@@ -1050,31 +1128,37 @@ export function VideoPlayer({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setOpenMenu('audio');
+                  setOpenMenu((current) => (current === 'audio' ? null : 'audio'));
                 }}
                 aria-label="Audio track"
-                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'audio'}
+                className={`kuro-video-control-button ${openMenu === 'audio' ? 'is-active' : ''}`}
               >
-                <Expand size={ICON_SIZE} fill="currentColor" />
+                <AudioLines size={ICON_SIZE} />
               </button>
               {openMenu === 'audio' && (
-                <div className="absolute bottom-full right-0 mb-2 w-48 bg-surface border border-border-subtle rounded-card shadow-xl py-1 z-40">
-                  {manifestAudioTracks.map((track, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setAudioTrack(i);
-                        setOpenMenu(null);
-                      }}
-                      className={`w-full text-left px-3 py-1.5 text-xs rounded-md transition-colors ${
-                        audioTrack === i ? 'bg-accent text-white' : 'text-gray-300 hover:bg-white/10'
-                      }`}
-                    >
-                      {track.label || track.lang || `Audio ${i + 1}`}
-                    </button>
-                  ))}
+                <div className="kuro-video-menu kuro-video-menu-wide" role="menu" aria-label="Audio track">
+                  {manifestAudioTracks.map((track, i) => {
+                    const isActive = audioTrack === i;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isActive}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAudioTrack(i);
+                          setOpenMenu(null);
+                        }}
+                        className={`kuro-video-menu-item ${isActive ? 'is-active' : ''}`}
+                      >
+                        <span>{track.label || track.lang || `Audio ${i + 1}`}</span>
+                        {isActive && <Check size={14} />}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1089,9 +1173,9 @@ export function VideoPlayer({
                 void togglePip();
               }}
               aria-label="Picture in Picture"
-              className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+              className="kuro-video-control-button"
             >
-              <Expand size={ICON_SIZE} fill="currentColor" />
+              <PictureInPicture2 size={ICON_SIZE} />
             </button>
           )}
 
@@ -1103,14 +1187,15 @@ export function VideoPlayer({
               void toggleFullscreen();
             }}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20 transition-colors"
+            className="kuro-video-control-button"
           >
             {isFullscreen ? (
-              <Minimize size={ICON_SIZE} fill="currentColor" />
+              <Minimize size={ICON_SIZE} />
             ) : (
-              <Maximize size={ICON_SIZE} fill="currentColor" />
+              <Maximize size={ICON_SIZE} />
             )}
           </button>
+          </div>
         </div>
       </div>
 

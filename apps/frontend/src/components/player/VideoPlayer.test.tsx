@@ -138,4 +138,63 @@ describe('VideoPlayer central play button', () => {
     // from the handler plus one idempotent play() from the isPlaying effect.
     expect(playSpy.mock.calls.length).toBeLessThanOrEqual(2);
   });
+
+  it('hides controls after playback starts and inactivity', () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<VideoPlayer source={source} />);
+      const controls = container.querySelector('.kuro-video-controls');
+      expect(controls?.classList.contains('is-visible')).toBe(true);
+
+      act(() => {
+        getVideo().dispatchEvent(new Event('playing'));
+      });
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+
+      expect(controls?.classList.contains('is-hidden')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows hidden controls on touch without toggling playback on that tap', () => {
+    vi.useFakeTimers();
+    const pauseSpy = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {});
+    try {
+      const { container } = render(<VideoPlayer source={source} />);
+      const controls = container.querySelector('.kuro-video-controls')!;
+
+      act(() => {
+        getVideo().dispatchEvent(new Event('playing'));
+      });
+      Object.defineProperty(getVideo(), 'paused', { configurable: true, get: () => false });
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(controls.classList.contains('is-hidden')).toBe(true);
+      playSpy.mockClear();
+
+      fireEvent.touchStart(controls.parentElement!, {
+        changedTouches: [{ clientX: 100, clientY: 100 }],
+      });
+      fireEvent.touchEnd(controls.parentElement!, {
+        changedTouches: [{ clientX: 100, clientY: 100 }],
+      });
+      expect(controls.classList.contains('is-visible')).toBe(true);
+
+      fireEvent.click(getVideo());
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(playSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(getVideo());
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      pauseSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });
