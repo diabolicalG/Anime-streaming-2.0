@@ -2,7 +2,7 @@ import { providerRegistry } from './streaming';
 import { mappingCache } from './cache';
 import { env } from '../config/env';
 import { anilistService } from './anilist';
-import type { ProviderSearchResult } from './streaming/Provider';
+import type { ProviderSearchResult, StreamingProvider } from './streaming/Provider';
 
 const CONFIDENCE_THRESHOLD = parseFloat(
   String(env.PROVIDER_MAPPING_CONFIDENCE_THRESHOLD || '0.85')
@@ -122,6 +122,62 @@ function levenshteinDistance(a: string, b: string): number {
   return matrix[b.length][a.length];
 }
 
+function normalizeTitle(title: string): string {
+  return String(title || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function verifyDirectResolve(
+  provider: StreamingProvider,
+  anilistId: number
+): Promise<boolean> {
+  let info: { title?: string } | null = null;
+  try {
+    info = (await provider.getAnimeInfo(String(anilistId))) as { title?: string };
+  } catch {
+    // Provider cannot provide anime info (e.g. Anivexa) or is unavailable;
+    // direct-resolve providers accept AniList IDs natively, so assume supported.
+    return true;
+  }
+
+  // No title on the returned info: getAnimeInfo succeeded without throwing,
+  // so assume supported (conservative).
+  if (!info || !info.title) {
+    return true;
+  }
+
+  const providerTitle = normalizeTitle(info.title);
+
+  // Fetch AniList detail for title comparison.
+  let anilistTitles: string[] = [];
+  try {
+    const detail = await anilistService.getDetail(anilistId);
+    const media = detail.media as {
+      title?: { romaji?: string; english?: string; native?: string };
+      synonyms?: string[];
+    };
+    anilistTitles = [
+      media?.title?.romaji,
+      media?.title?.english,
+      media?.title?.native,
+      ...(media?.synonyms || []),
+    ].filter((t): t is string => Boolean(t));
+  } catch {
+    // No title comparison possible; getAnimeInfo succeeded, so assume supported.
+    return true;
+  }
+
+  if (anilistTitles.length === 0) {
+    return true;
+  }
+
+  return anilistTitles.some((t) => normalizeTitle(t) === providerTitle);
+}
+
 async function resolveProviderId(
   anilistId: number
 ): Promise<{ providerId: string; providerName: string } | null> {
@@ -158,6 +214,17 @@ async function resolveProviderId(
     if (!DIRECT_RESOLVE_PROVIDERS.has(provider.name)) continue;
 
     console.log(
+      `[mapping] Verifying ${anilistId} directly via ${provider.name}`
+    );
+    const verified = await verifyDirectResolve(provider, anilistId);
+    if (!verified) {
+      console.log(
+        `[mapping] Direct resolve via ${provider.name} failed verification; skipping`
+      );
+      continue;
+    }
+
+    console.log(
       `[mapping] Resolving ${anilistId} directly via ${provider.name}`
     );
     return {
@@ -165,6 +232,7 @@ async function resolveProviderId(
       providerName: provider.name,
     };
   }
+
 
   // Fallback: AniList-detail + search-and-score pipeline
   let anilist;

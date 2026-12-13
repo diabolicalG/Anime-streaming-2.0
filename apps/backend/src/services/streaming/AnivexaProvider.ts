@@ -35,12 +35,20 @@ interface AnivexaWatchResponse {
   [key: string]: unknown;
 }
 
+export const PROVIDER_CAPABILITIES: Record<string, { sub: boolean; dub: boolean }> = {
+  anipm: { sub: true, dub: true },
+  anizone: { sub: true, dub: true },
+  animeonsen: { sub: true, dub: false },
+};
+
 export class AnivexaProvider implements StreamingProvider {
   readonly name = 'anivexa' as const;
   readonly baseUrl: string;
   readonly priority = 2;
   readonly supportsDub = true;
   readonly supportsSub = true;
+
+  static readonly PROVIDER_CAPABILITIES = PROVIDER_CAPABILITIES;
 
   // Ordered list of providers to try. anizone works today; animeonsen is
   // the fallback for anime that anizone doesn't carry. Both are handled by
@@ -69,7 +77,7 @@ export class AnivexaProvider implements StreamingProvider {
   }
 
   async getAnimeInfo(_providerId: string): Promise<ProviderDetail> {
-    throw new Error('AnivexaProvider does not provide anime info');
+    throw new Error('AnivexaProvider does not provide anime info (use search instead)');
   }
 
   async getEpisodeSources(
@@ -92,10 +100,15 @@ export class AnivexaProvider implements StreamingProvider {
     }
 
     const audioOrder = audio ? [audio] : (['dub', 'sub'] as const);
-    let lastError: Error | null = null;
+    let lastError: (Error & { code?: string }) | null = null;
 
     for (const prov of AnivexaProvider.PROVIDER_PATHS) {
       for (const audio of audioOrder) {
+        const cap = PROVIDER_CAPABILITIES[prov];
+        if (cap && cap[audio] === false) {
+          console.log(`[AnivexaProvider] skip ${prov}/${audio}: not supported`);
+          continue;
+        }
         const path = `watch/${prov}/${anilistId}/${audio}/${prov}-${epNum}`;
         try {
           const sources = await this.fetchOnePath(path);
@@ -104,7 +117,7 @@ export class AnivexaProvider implements StreamingProvider {
             return sources;
           }
         } catch (err) {
-          lastError = err as Error;
+          lastError = err as Error & { code?: string };
           console.warn(
             `[AnivexaProvider] ${prov}/${audio} failed:`,
             (err as Error).message
@@ -129,7 +142,44 @@ export class AnivexaProvider implements StreamingProvider {
   private async fetchOnePath(path: string): Promise<StreamSource[]> {
     console.log(`[AnivexaProvider] GET ${this.baseUrl}/${path}`);
     const started = Date.now();
-    const { data } = await this.client.get<AnivexaWatchResponse>(`/${path}`);
+    let data: AnivexaWatchResponse;
+    try {
+      const res = await this.client.get<AnivexaWatchResponse>(`/${path}`);
+      data = res.data;
+    } catch (err) {
+      const error = err as Error & {
+        code?: string;
+        response?: { status?: number };
+        name?: string;
+      };
+      const status = error.response?.status;
+      let code: string;
+      if (status !== undefined) {
+        if (status >= 500) code = 'UPSTREAM_ERROR';
+        else if (status === 404) code = 'NOT_FOUND';
+        else if (status === 400) code = 'VALIDATION_ERROR';
+        else code = 'UPSTREAM_ERROR';
+      } else if (
+        error.code === 'ECONNABORTED' ||
+        error.code === 'ETIMEDOUT' ||
+        /timeout/i.test(error.code ?? '') ||
+        /timeout/i.test(error.message ?? '')
+      ) {
+        code = 'TIMEOUT';
+      } else if (
+        error.name === 'AbortError' ||
+        error.name === 'CanceledError' ||
+        error.code === 'ERR_CANCELED' ||
+        /cancel/i.test(error.code ?? '') ||
+        /cancel/i.test(error.message ?? '')
+      ) {
+        code = 'CANCELLED';
+      } else {
+        code = 'UPSTREAM_ERROR';
+      }
+      error.code = code;
+      throw error;
+    }
     console.log(
       `[AnivexaProvider] /${path} keys=${Object.keys(data).join(',')} (${Date.now() - started}ms)`
     );
