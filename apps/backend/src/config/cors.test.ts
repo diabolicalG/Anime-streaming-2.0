@@ -43,6 +43,18 @@ describe('corsOptions.origin', () => {
     expect(await callOrigin(origin, 'http://100.92.17.98:5173')).toBe(true);
   });
 
+  it('in production, allows both configured Tailscale host origins', async () => {
+    mockEnv.NODE_ENV = 'production';
+    mockEnv.FRONTEND_URL = [
+      'http://localhost:5173',
+      'http://warren-server.tailcdbe24.ts.net:5173',
+      'http://warren-hpprobook4330s.tailcdbe24.ts.net:5173',
+    ];
+    const { origin } = await loadCors();
+    expect(await callOrigin(origin, 'http://warren-server.tailcdbe24.ts.net:5173')).toBe(true);
+    expect(await callOrigin(origin, 'http://warren-hpprobook4330s.tailcdbe24.ts.net:5173')).toBe(true);
+  });
+
   it('in production, allows a whitelisted origin', async () => {
     mockEnv.NODE_ENV = 'production';
     const { origin } = await loadCors();
