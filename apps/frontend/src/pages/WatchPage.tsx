@@ -16,7 +16,7 @@ import {
   ChevronDown,
   X,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, API_BASE_URL } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useAnimeDetail } from '../hooks/useAnime';
 import { useEpisodeNavigation } from '../hooks/useEpisodeNavigation';
@@ -278,7 +278,7 @@ export default function WatchPage() {
         position: t,
         completed,
       });
-      void fetch(`${import.meta.env.VITE_API_URL || ''}/api/user/history`, {
+      void fetch(`${API_BASE_URL}/api/user/history`, {
         method: 'POST',
         keepalive: true,
         credentials: 'include',

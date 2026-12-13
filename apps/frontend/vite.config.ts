@@ -15,7 +15,12 @@ export default defineConfig({
       'warren-server.tailcdbe24.ts.net',
       'warren-hpprobook4330s.tailcdbe24.ts.net',
     ],
-    proxy: { '/api': { target: 'http://localhost:3000', changeOrigin: true } }
+    proxy: {
+      '/api': {
+        target: process.env.BACKEND_URL || 'http://localhost:3000',
+        changeOrigin: true,
+      },
+    }
   },
   build: {
     outDir: 'dist',

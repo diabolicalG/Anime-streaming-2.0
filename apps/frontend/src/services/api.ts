@@ -1,8 +1,43 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from '../store/useAuthStore';
 
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
+
+function isLoopbackHostname(hostname: string): boolean {
+  return LOOPBACK_HOSTNAMES.has(hostname.toLowerCase());
+}
+
+/**
+ * Resolve the API base URL.
+ *
+ * Development normally leaves VITE_API_URL empty so requests stay same-origin
+ * and Vite proxies /api to the backend running on the host. That is essential
+ * when the page is opened through a Tailscale hostname: an absolute
+ * http://localhost:3000 URL would point back at the viewer's own device.
+ * As a safeguard, loopback API URLs are ignored on non-loopback page hosts.
+ */
+export function resolveApiBaseUrl(
+  configuredUrl = import.meta.env.VITE_API_URL,
+  pageHostname = typeof window !== 'undefined' ? window.location.hostname : '',
+): string {
+  const value = configuredUrl?.trim();
+  if (!value) return '';
+
+  try {
+    const url = new URL(value, 'http://localhost');
+    if (isLoopbackHostname(url.hostname) && pageHostname && !isLoopbackHostname(pageHostname)) {
+      return '';
+    }
+    return value.replace(/\/$/, '');
+  } catch {
+    return value;
+  }
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
+
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '',
+  baseURL: API_BASE_URL,
   withCredentials: true,
   timeout: 30000,
   headers: { 'Content-Type': 'application/json' },
