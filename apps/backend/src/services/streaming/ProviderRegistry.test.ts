@@ -126,17 +126,21 @@ describe('ProviderRegistry - getEpisodeSourcesWithFallback with resolved provide
     expect(capturedProviderEpisodeId).toBe('ep-5');
   });
 
-  it('D. should throw error when resolved provider is not registered', async () => {
+  it('D. should skip an unregistered resolved provider and fall through to registered providers', async () => {
     mappingService.resolveProviderId = vi.fn().mockResolvedValue({
       providerId: 'some-id',
       providerName: 'unknown-provider',
     });
+    mockWrapEpisodeSources.mockResolvedValue([]);
 
     await expect(providerRegistry.getEpisodeSourcesWithFallback('12345', 'ep-1'))
-      .rejects.toThrow("Resolved provider 'unknown-provider' not found");
+      .rejects.toThrow('Empty episode sources');
 
-    // Should not call wrapEpisodeSources at all for unknown provider
-    expect(mockWrapEpisodeSources).not.toHaveBeenCalled();
+    // The unknown provider is never called; registered ones are attempted.
+    const unknownCalls = mockWrapEpisodeSources.mock.calls.filter(call => call[0] === 'unknown-provider');
+    const consumetCalls = mockWrapEpisodeSources.mock.calls.filter(call => call[0] === 'consumet');
+    expect(unknownCalls).toHaveLength(0);
+    expect(consumetCalls.length).toBeGreaterThan(0);
   });
 
   it('D. should propagate error when resolved provider fails', async () => {
@@ -152,7 +156,7 @@ describe('ProviderRegistry - getEpisodeSourcesWithFallback with resolved provide
     expect(mockWrapEpisodeSources).toHaveBeenCalledWith('consumet', expect.any(Function));
   });
 
-  it('D. should throw when resolved provider returns no sources (no fallback to other providers)', async () => {
+  it('D. should fall through to other providers when resolved provider returns no sources', async () => {
     mockWrapEpisodeSources.mockImplementation(async (providerName, fn) => {
       if (providerName === 'consumet') {
         return fn();
@@ -166,12 +170,12 @@ describe('ProviderRegistry - getEpisodeSourcesWithFallback with resolved provide
     }
 
     await expect(providerRegistry.getEpisodeSourcesWithFallback('12345', 'ep-1'))
-      .rejects.toThrow('No stream sources available from resolved provider');
+      .rejects.toThrow('Empty episode sources');
 
     expect(mockWrapEpisodeSources).toHaveBeenCalledWith('consumet', expect.any(Function));
-    // Should NOT have called anivexa
+    // Fall-through: remaining registered providers are attempted in order.
     const anivexaCalls = mockWrapEpisodeSources.mock.calls.filter(call => call[0] === 'anivexa');
-    expect(anivexaCalls).toHaveLength(0);
+    expect(anivexaCalls.length).toBeGreaterThan(0);
   });
 
   it('E. should preserve existing behavior for non-AniList provider IDs', async () => {

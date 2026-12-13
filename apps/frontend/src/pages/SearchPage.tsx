@@ -199,10 +199,17 @@ export default function SearchPage() {
       {query && search.isError && (
         <div className="netflix-search-empty">
           <p>Search failed. Try again.</p>
+          <button
+            type="button"
+            className="kuro-button"
+            onClick={() => void search.refetch()}
+          >
+            Retry
+          </button>
         </div>
       )}
 
-      {query && !search.isLoading && items.length === 0 && (
+      {query && !search.isLoading && !search.isError && items.length === 0 && (
         <div className="netflix-search-empty">
           <p>No results. Try a different search.</p>
         </div>

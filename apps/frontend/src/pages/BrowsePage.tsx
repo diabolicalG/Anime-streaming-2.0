@@ -226,7 +226,7 @@ export default function BrowsePage() {
                 retry={() => query.refetch()}
               />
             )}
-            {!query.isLoading && items.length === 0 && (
+            {!query.isLoading && !query.isError && items.length === 0 && (
               <PageEmpty
                 message="No matches. Clear a filter or try a broader genre."
                 retry={reset}

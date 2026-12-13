@@ -1,26 +1,34 @@
 import { useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
+import { usePlayerStore } from '../store/usePlayerStore';
 
-type Preferences = { theme: string; autoPlayNext: boolean; skipIntro: boolean; subtitleLang: string; videoQuality: string };
+type Preferences = { theme: string; autoPlayNext: boolean; skipIntro: boolean; subtitleLang: string; audioPreference: 'auto' | 'sub' | 'dub'; videoQuality: string };
 
 export default function SettingsPage() {
   const user = useAuthStore((state) => state.user);
   const setUser = useAuthStore((state) => state.setUser);
   const [section, setSection] = useState('Playback');
   const [prefs, setPrefs] = useState<Preferences>({
-    theme: 'dark', autoPlayNext: true, skipIntro: false, subtitleLang: 'en', videoQuality: 'auto',
+    theme: 'dark', autoPlayNext: true, skipIntro: false, subtitleLang: 'en', audioPreference: 'auto', videoQuality: 'auto',
   });
   const [username, setUsername] = useState(user?.username ?? '');
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    api.get('/api/user/preferences').then(({ data }) => setPrefs(data.data)).catch(() => undefined);
+    api.get('/api/user/preferences').then(({ data }) => setPrefs((p) => ({ ...p, ...data.data }))).catch(() => undefined);
   }, []);
 
   const savePreferences = async () => {
     const response = await api.patch('/api/user/preferences', prefs);
-    setPrefs(response.data.data);
+    const row = response.data.data;
+    setPrefs((p) => ({ ...p, ...row }));
+    if (user && row) {
+      setUser({ ...user, preferences: { ...(user.preferences ?? {}), ...row } });
+    }
+    if (row?.audioPreference === 'sub' || row?.audioPreference === 'dub') {
+      usePlayerStore.getState().setAudioMode(row.audioPreference);
+    }
     setSaved(true);
     window.setTimeout(() => setSaved(false), 1800);
   };
@@ -69,7 +77,10 @@ export default function SettingsPage() {
             </>
           )}
           {section === 'Subtitles & audio' && (
-            <label className="kuro-field"><span>Preferred subtitle language</span><select value={prefs.subtitleLang} onChange={(e) => setPrefs({ ...prefs, subtitleLang: e.target.value })}><option value="en">English</option><option value="ja">Japanese</option><option value="es">Spanish</option><option value="fr">French</option></select></label>
+            <>
+              <label className="kuro-field"><span>Preferred subtitle language</span><select value={prefs.subtitleLang} onChange={(e) => setPrefs({ ...prefs, subtitleLang: e.target.value })}><option value="en">English</option><option value="ja">Japanese</option><option value="es">Spanish</option><option value="fr">French</option></select></label>
+              <label className="kuro-field"><span>Audio preference</span><select value={prefs.audioPreference} onChange={(e) => setPrefs({ ...prefs, audioPreference: e.target.value as Preferences['audioPreference'] })}><option value="auto">Auto</option><option value="sub">Sub</option><option value="dub">Dub</option></select></label>
+            </>
           )}
           {['Notifications', 'Privacy', 'Devices'].includes(section) && (
             <div className="kuro-panel" style={{ padding: 20 }}>

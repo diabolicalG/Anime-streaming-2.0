@@ -96,7 +96,7 @@ async function importUseHls() {
   return mod.useHls as (
     videoElement: HTMLVideoElement | null,
     src: string | null,
-    config?: { referrer?: string; headers?: Record<string, string> },
+    config?: { referrer?: string; headers?: Record<string, string>; isM3U8?: boolean },
   ) => any;
 }
 
@@ -105,11 +105,13 @@ async function render({
   src,
   isSupported,
   nativeHls,
+  isM3U8,
 }: {
   videoElement: HTMLVideoElement | null;
   src: string | null;
   isSupported: boolean;
   nativeHls: boolean;
+  isM3U8?: boolean;
 }) {
   mockIsSupported.mockReturnValue(isSupported);
   (videoElement!.canPlayType as any).mockReturnValue(nativeHls ? 'probably' : '');
@@ -118,7 +120,7 @@ async function render({
   let result: any = null;
 
   function Harness() {
-    result = useHls(videoElement, src);
+    result = useHls(videoElement, src, isM3U8 === undefined ? undefined : { isM3U8 });
     return null;
   }
 
@@ -214,6 +216,25 @@ describe('useHls', () => {
       // The manifest URL is assigned directly to the video element so the
       // existing player lifecycle drives native playback.
       expect(video.src).toBe('https://example.com/manifest.m3u8');
+      expect(result.hls).toBeNull();
+      expect(result.error).toBeNull();
+    });
+
+    it('plays non-HLS sources natively (isM3U8=false) without creating an Hls instance', async () => {
+      const video = createVideoElement();
+      const { result, hlsClass } = await render({
+        videoElement: video,
+        src: 'https://example.com/movie.mp4',
+        isSupported: true,
+        nativeHls: false,
+        isM3U8: false,
+      });
+
+      expect(hlsClass).not.toHaveBeenCalled();
+      expect(mockLoadSource).not.toHaveBeenCalled();
+      expect(mockAttachMedia).not.toHaveBeenCalled();
+      // The direct media URL is assigned to the video element.
+      expect(video.src).toBe('https://example.com/movie.mp4');
       expect(result.hls).toBeNull();
       expect(result.error).toBeNull();
     });

@@ -98,7 +98,7 @@ export default function SeasonalPage() {
                 retry={() => query.refetch()}
               />
             )}
-            {!query.isLoading && items.length === 0 && (
+            {!query.isLoading && !query.isError && items.length === 0 && (
               <PageEmpty
                 message={`No titles for ${season} ${year}.`}
                 retry={() => query.refetch()}

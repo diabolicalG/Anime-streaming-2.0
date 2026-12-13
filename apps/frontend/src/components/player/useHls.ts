@@ -94,7 +94,7 @@ function pickInitialLevel(levels: Level[], targetHeight: number): number {
 export function useHls(
   videoElement: HTMLVideoElement | null,
   src: string | null,
-  config?: { referrer?: string; headers?: Record<string, string> },
+  config?: { referrer?: string; headers?: Record<string, string>; isM3U8?: boolean },
 ): UseHlsResult {
   const hlsRef = useRef<Hls | null>(null);
   const [hlsInstance, setHlsInstance] = useState<Hls | null>(null);
@@ -108,7 +108,7 @@ export function useHls(
   const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
 
   const configKey = config
-    ? JSON.stringify([config.referrer ?? '', config.headers ?? null])
+    ? JSON.stringify([config.referrer ?? '', config.headers ?? null, config.isM3U8 ?? null])
     : '';
 
   useEffect(() => {
@@ -130,6 +130,16 @@ export function useHls(
     }
 
     networkRetryRef.current = 0;
+
+    // Explicit non-HLS source: play natively instead of feeding hls.js.
+    // Omitted/undefined isM3U8 keeps the previous behavior (MovieBoxPlayer).
+    if (config?.isM3U8 === false) {
+      videoElement.src = src;
+      return () => {
+        videoElement.removeAttribute('src');
+        videoElement.load();
+      };
+    }
 
     const nativeHls = videoElement.canPlayType('application/vnd.apple.mpegurl');
 

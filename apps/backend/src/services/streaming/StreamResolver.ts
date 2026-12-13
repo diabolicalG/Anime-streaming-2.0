@@ -1,12 +1,14 @@
 import { providerRegistry } from './index';
 import { ProviderName, StreamSource, SubtitleTrack } from './Provider';
 
+export { filterSourcesForAudio, availableAudioOf } from './Provider';
+
 export interface NormalizedStreamSource extends StreamSource {
   url: string;
   quality: string;
   isM3U8: boolean;
   resolution?: '240p' | '360p' | '480p' | '720p' | '1080p' | '4K';
-  qualityTier: 'SD' | 'HD' | 'FHD' | 'UHD';
+  qualityTier?: 'SD' | 'HD' | 'FHD' | 'UHD';
   sourceLabel?: string;
   provider?: string;
   subtitleTracks?: SubtitleTrack[];
@@ -18,6 +20,7 @@ export interface StreamResolutionError {
   message: string;
   retryable: boolean;
   originalProvider?: string;
+  details?: unknown;
 }
 
 export interface StreamResolutionResult {
@@ -54,9 +57,9 @@ export class StreamResolver {
     providerId: string | number,
     episode: number,
     providerEpisodeId?: string,
-    options?: { signal?: AbortSignal; delay?: DelayFn; providerName?: ProviderName },
+    options?: { signal?: AbortSignal; delay?: DelayFn; providerName?: ProviderName; audio?: 'sub' | 'dub' },
   ): Promise<StreamResolutionResult> {
-    const { signal, delay = StreamResolver.defaultDelay, providerName } = options || {};
+    const { signal, delay = StreamResolver.defaultDelay, providerName, audio } = options || {};
 
     if (signal?.aborted) {
       const err = new Error('Aborted') as Error & { name: 'AbortError' };
@@ -83,19 +86,26 @@ export class StreamResolver {
             providerName,
             String(providerId),
             providerEpisodeId,
+            audio,
           )
-        : await providerRegistry.getEpisodeSourcesWithFallback(String(providerId), providerEpisodeId);
+        : await providerRegistry.getEpisodeSourcesWithFallback(String(providerId), providerEpisodeId, audio);
     } catch (error) {
-      const err = error as Error;
+      const err = error as Error & { code?: string; details?: unknown };
       const isCircuitBreakerOpen = err.name === 'OpenCircuitError';
+      const isNoSources = err.code === 'NO_SOURCES';
 
       return {
         sources: [],
         error: {
-          code: isCircuitBreakerOpen ? 'CIRCUIT_BREAKER_OPEN' : 'PROVIDER_UNAVAILABLE',
-          failureType: 'SOURCE',
+          code: isCircuitBreakerOpen
+            ? 'CIRCUIT_BREAKER_OPEN'
+            : isNoSources
+              ? 'NO_SOURCES'
+              : 'PROVIDER_UNAVAILABLE',
+          failureType: isNoSources ? 'RESOLUTION' : 'SOURCE',
           message: err.message || 'Unknown provider error',
-          retryable: true,
+          retryable: !isNoSources,
+          details: err.details,
         },
       };
     }
@@ -118,12 +128,39 @@ export class StreamResolver {
       };
     }
 
-    const normalized = this.normalizeSources(rawSources);
+    const normalized = this.normalizeSources(rawSources, providerName);
 
     return { sources: normalized };
   }
 
-  private normalizeSources(sources: StreamSource[]): NormalizedStreamSource[] {
+  private parseHeight(quality: string): number | undefined {
+    const match = quality.match(/(\d{3,4})\s*p/i) ?? quality.match(/^\s*(\d{3,4})\s*$/);
+    return match ? Number(match[1]) : undefined;
+  }
+
+  private resolutionFromHeight(height: number): NormalizedStreamSource['resolution'] {
+    if (height >= 2160) return '4K';
+    if (height === 1080) return '1080p';
+    if (height === 720) return '720p';
+    if (height === 480) return '480p';
+    if (height === 360) return '360p';
+    if (height === 240) return '240p';
+    return undefined;
+  }
+
+  private hostnameOf(url?: string): string | undefined {
+    if (!url) return undefined;
+    try {
+      return new URL(url).hostname || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private normalizeSources(
+    sources: StreamSource[],
+    providerName?: ProviderName,
+  ): NormalizedStreamSource[] {
     const seenUrls = new Set<string>();
     const deduped: NormalizedStreamSource[] = [];
 
@@ -131,8 +168,9 @@ export class StreamResolver {
       if (seenUrls.has(source.url)) continue;
       seenUrls.add(source.url);
 
-      const qualityTier = this.classifyQuality(source.quality);
-      const resolution = this.resolutionFromTier(qualityTier);
+      const height = this.parseHeight(source.quality);
+      const qualityTier = height === undefined ? undefined : this.classifyQuality(height);
+      const resolution = height === undefined ? undefined : this.resolutionFromHeight(height);
 
       const subtitles: SubtitleTrack[] = source.subtitles?.map(st => ({
         url: st.url,
@@ -146,38 +184,23 @@ export class StreamResolver {
         subtitles,
         resolution,
         qualityTier,
-        sourceLabel: source.referrer || undefined,
-        provider: undefined,
+        sourceLabel: this.hostnameOf(source.referrer),
+        provider: providerName,
       });
     }
 
     return deduped.sort((a, b) => {
       if (a.isM3U8 !== b.isM3U8) return a.isM3U8 ? -1 : 1;
-      const height = (value?: string) => Number(value?.match(/(\\d{3,4})p/i)?.[1] ?? 0);
+      const height = (value?: string) => (value ? (this.parseHeight(value) ?? 0) : 0);
       return height(b.quality) - height(a.quality);
     });
   }
 
-  private classifyQuality(quality: string): 'SD' | 'HD' | 'FHD' | 'UHD' {
-    const q = quality.toLowerCase();
-    if (/^240p$/i.test(q) || /^360p$/i.test(q)) return 'SD';
-    if (/^480p$/i.test(q) || /^720p$/i.test(q)) return 'HD';
-    if (/^1080p$/i.test(q) || /^fullhd$/i.test(q)) return 'FHD';
-    if (/^4k$/i.test(q) || /^2160p$/i.test(q) || /^uhd$/i.test(q)) return 'UHD';
-    return 'HD';
-  }
-
-  private resolutionFromTier(tier: 'SD' | 'HD' | 'FHD' | 'UHD'): '240p' | '360p' | '480p' | '720p' | '1080p' | '4K' {
-    switch (tier) {
-      case 'SD':
-        return '360p';
-      case 'HD':
-        return '480p';
-      case 'FHD':
-        return '1080p';
-      case 'UHD':
-        return '4K';
-    }
+  private classifyQuality(height: number): 'SD' | 'HD' | 'FHD' | 'UHD' {
+    if (height <= 360) return 'SD';
+    if (height <= 720) return 'HD';
+    if (height <= 1080) return 'FHD';
+    return 'UHD';
   }
 
   async resolveWithRetry(
@@ -185,9 +208,9 @@ export class StreamResolver {
     episode: number,
     retries = StreamResolver.MAX_RETRIES,
     providerEpisodeId?: string,
-    options?: { signal?: AbortSignal; delay?: DelayFn; providerName?: ProviderName },
+    options?: { signal?: AbortSignal; delay?: DelayFn; providerName?: ProviderName; audio?: 'sub' | 'dub' },
   ): Promise<StreamResolutionResult> {
-    const { signal, delay = StreamResolver.defaultDelay, providerName } = options || {};
+    const { signal, delay = StreamResolver.defaultDelay, providerName, audio } = options || {};
 
     let lastError: StreamResolutionError | undefined;
 
@@ -198,7 +221,7 @@ export class StreamResolver {
         throw err;
       }
 
-      const result = await this.resolveSources(providerId, episode, providerEpisodeId, { signal, delay, providerName });
+      const result = await this.resolveSources(providerId, episode, providerEpisodeId, { signal, delay, providerName, audio });
       if (!result.error) return result;
       lastError = result.error;
 

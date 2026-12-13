@@ -5,7 +5,9 @@ import { streamResolver } from '../services/streaming/StreamResolver';
 import { mappingService } from '../services/mapping';
 import { anilistService } from '../services/anilist';
 import { encodeToken, encodeProxyHeaders } from '../stream/proxy';
-import { ProviderName, StreamSource } from '../services/streaming/Provider';
+import { ProviderName, StreamSource, filterSourcesForAudio, availableAudioOf, AudioKind } from '../services/streaming/Provider';
+
+export { filterSourcesForAudio };
 import { PrismaClient } from '@prisma/client';
 import {
   anilistSearchCache,
@@ -70,6 +72,39 @@ const browseSchema = z.object({
   }),
 });
 
+function parseAudioParam(req: Request): AudioKind | undefined {
+  const raw = req.query.audio;
+  if (raw === undefined) return undefined;
+  if (raw === 'sub' || raw === 'dub') return raw;
+  throw new AppError(400, 'VALIDATION_ERROR', 'Invalid audio parameter: must be "sub" or "dub"');
+}
+
+function audioFilteredEmptyError(
+  seen: StreamSource[],
+  audio: AudioKind,
+  extraAvailable: AudioKind[] = []
+): AppError {
+  const available = [...new Set([...availableAudioOf(seen), ...extraAvailable])];
+  return new AppError(404, 'NO_SOURCES', `No ${audio} sources available for this episode`, {
+    requestedAudio: audio,
+    availableAudio: available,
+  });
+}
+
+async function liveConsumetEpisodeId(
+  providerAnimeId: string,
+  episode: number
+): Promise<string | undefined> {
+  const consumet = providerRegistry.getProvider('consumet');
+  if (!consumet) return undefined;
+  try {
+    const info = await consumet.getAnimeInfo(providerAnimeId);
+    return info.episodesList.find((e) => e.number === episode)?.id;
+  } catch {
+    return undefined;
+  }
+}
+
 function withProxyUrls(sources: StreamSource[]): StreamSource[] {
   if (sources.length === 0) return sources;
 
@@ -98,7 +133,26 @@ function withProxyUrls(sources: StreamSource[]): StreamSource[] {
           }))
         : s.subtitles;
 
-    return { ...s, url, subtitles, referrer: undefined };
+    // The proxy ref token now carries Referer/Origin/X-Embed; don't leak
+    // them back to the client in the returned headers.
+    const strippedHeaders = s.headers
+      ? Object.fromEntries(
+          Object.entries(s.headers).filter(
+            ([k]) => !['referer', 'origin', 'x-embed'].includes(k.toLowerCase())
+          )
+        )
+      : undefined;
+
+    return {
+      ...s,
+      url,
+      subtitles,
+      referrer: undefined,
+      headers:
+        strippedHeaders && Object.keys(strippedHeaders).length > 0
+          ? strippedHeaders
+          : undefined,
+    };
   });
 }
 
@@ -154,6 +208,7 @@ export const animeController = {
   },
 
   async getEpisodeSources(req: Request, res: Response) {
+    const audio = parseAudioParam(req);
     const { id, episode } = episodeSchema.parse(req).params;
 
     let providerName: string;
@@ -176,8 +231,12 @@ export const animeController = {
       if (!anivexa) {
         throw new AppError(503, 'PROVIDER_UNAVAILABLE', 'Anivexa provider not registered');
       }
-      const sources = await anivexa.getEpisodeSources(providerAnimeId, String(episode));
+      const rawSources = await anivexa.getEpisodeSources(providerAnimeId, String(episode), audio);
+      const sources = filterSourcesForAudio(rawSources, audio);
       if (sources.length === 0) {
+        if (audio && rawSources.length > 0) {
+          throw audioFilteredEmptyError(rawSources, audio);
+        }
         throw new AppError(404, 'NO_SOURCES', 'No sources from Anivexa');
       }
       return res.json({ success: true, data: withProxyUrls(sources) });
@@ -190,19 +249,25 @@ export const animeController = {
       select: { id: true },
     });
 
-    if (!anime) {
-      throw new AppError(404, 'NOT_FOUND', 'Anime not found for provider ID');
+    let providerEpisodeId: string | undefined;
+    if (anime) {
+      const dbEpisode = await prisma.episode.findFirst({
+        where: { animeId: anime.id, number: episode },
+        select: { providerEpisodeIds: true },
+      });
+
+      const providerEpisodeIds = dbEpisode?.providerEpisodeIds as Record<string, string> | null;
+      providerEpisodeId = providerEpisodeIds?.[providerName];
     }
 
-    const dbEpisode = await prisma.episode.findFirst({
-      where: { animeId: anime.id, number: episode },
-      select: { providerEpisodeIds: true },
-    });
-
-    const providerEpisodeIds = dbEpisode?.providerEpisodeIds as Record<string, string> | null;
-    const providerEpisodeId = providerEpisodeIds?.[providerName];
+    if (!providerEpisodeId && providerName === 'consumet') {
+      providerEpisodeId = await liveConsumetEpisodeId(providerAnimeId, episode);
+    }
 
     if (!providerEpisodeId) {
+      if (!anime) {
+        throw new AppError(404, 'NOT_FOUND', 'Anime not found for provider ID');
+      }
       throw new AppError(404, 'NO_SOURCES', 'No provider-native episode ID found for this episode');
     }
 
@@ -211,18 +276,24 @@ export const animeController = {
       episode,
       undefined,
       providerEpisodeId,
-      { providerName: providerName as ProviderName }
+      { providerName: providerName as ProviderName, audio }
     );
 
     if (resolution.error) {
       const status = resolution.error.code === 'NO_SOURCES' ? 404 : 503;
-      throw new AppError(status, resolution.error.code, resolution.error.message);
+      throw new AppError(status, resolution.error.code, resolution.error.message, resolution.error.details);
     }
 
-    res.json({ success: true, data: withProxyUrls(resolution.sources) });
+    const sources = filterSourcesForAudio(resolution.sources, audio);
+    if (sources.length === 0 && resolution.sources.length > 0 && audio) {
+      throw audioFilteredEmptyError(resolution.sources, audio);
+    }
+
+    res.json({ success: true, data: withProxyUrls(sources) });
   },
 
   async getAnilistEpisodeSources(req: Request, res: Response) {
+    const audio = parseAudioParam(req);
     const { id, episode } = req.params;
     const anilistId = parseInt(id, 10);
     const epNum = parseInt(episode, 10);
@@ -240,7 +311,32 @@ export const animeController = {
       `[animeController] resolved ${anilistId}/${epNum} → ${resolved.providerName}:${resolved.providerId}`
     );
 
-    // Anivexa special case: no DB sync needed.
+    const seenRaw: StreamSource[] = [];
+    const extraAvailable: AudioKind[] = [];
+    const collectAvailable = (candidate: unknown) => {
+      const details = (candidate as { details?: { availableAudio?: unknown } } | null)?.details;
+      if (Array.isArray(details?.availableAudio)) {
+        for (const a of details.availableAudio) {
+          if (a === 'sub' || a === 'dub') extraAvailable.push(a);
+        }
+      }
+    };
+    const throwFinal = (message: string): never => {
+      void mappingService.invalidateMapping(anilistId);
+      if (
+        audio &&
+        filterSourcesForAudio(seenRaw, audio).length === 0 &&
+        (seenRaw.length > 0 || extraAvailable.length > 0)
+      ) {
+        throw audioFilteredEmptyError(seenRaw, audio, extraAvailable);
+      }
+      throw new AppError(404, 'NO_SOURCES', message);
+    };
+
+    // Anivexa special case: no DB sync needed. Try it first exactly as
+    // before; on empty/throw/filtered-empty fall through to miruro/kuhi
+    // (both accept the numeric AniList id + episode number), then to the
+    // DB/resolver path below.
     if (resolved.providerName === 'anivexa') {
       const anivexa = providerRegistry.getProvider('anivexa');
       if (!anivexa) {
@@ -248,28 +344,41 @@ export const animeController = {
       }
 
       try {
-        const sources = await anivexa.getEpisodeSources(
+        const rawSources = await anivexa.getEpisodeSources(
           resolved.providerId,
-          String(epNum)
+          String(epNum),
+          audio
         );
-
-        if (sources.length === 0) {
-          throw new AppError(404, 'NO_SOURCES', 'No stream sources available from Anivexa');
+        seenRaw.push(...rawSources);
+        const sources = filterSourcesForAudio(rawSources, audio);
+        if (sources.length > 0) {
+          return res.json({ success: true, data: withProxyUrls(sources) });
         }
-
-        return res.json({ success: true, data: withProxyUrls(sources) });
       } catch (err) {
-        if (err instanceof AppError) throw err;
         console.error('[animeController] Anivexa getEpisodeSources failed:', err);
-        throw new AppError(
-          503,
-          'PROVIDER_ERROR',
-          `Anivexa failed: ${(err as Error).message}`
-        );
+        collectAvailable(err);
+      }
+
+      for (const name of ['miruro', 'kuhi'] as const) {
+        try {
+          const sources = await providerRegistry.getEpisodeSourcesFromProvider(
+            name,
+            String(anilistId),
+            String(epNum),
+            audio
+          );
+          const filtered = filterSourcesForAudio(sources, audio);
+          if (filtered.length > 0) {
+            return res.json({ success: true, data: withProxyUrls(filtered) });
+          }
+        } catch (err) {
+          console.warn(`[animeController] ${name} fall-through failed:`, err);
+          collectAvailable(err);
+        }
       }
     }
 
-    // Other providers: DB-synced episode ID required.
+    // Other providers (and anivexa fall-through): DB-synced episode ID.
     const dbEpisode = await prisma.episode.findFirst({
       where: { anime: { anilistId }, number: epNum },
       select: { providerEpisodeIds: true },
@@ -277,6 +386,10 @@ export const animeController = {
 
     const providerEpisodeIds = dbEpisode?.providerEpisodeIds as Record<string, string> | null;
     let providerEpisodeId = providerEpisodeIds?.[resolved.providerName];
+
+    if (!providerEpisodeId && resolved.providerName === 'consumet') {
+      providerEpisodeId = await liveConsumetEpisodeId(resolved.providerId, epNum);
+    }
 
     if (
       !providerEpisodeId &&
@@ -286,7 +399,7 @@ export const animeController = {
     }
 
     if (!providerEpisodeId) {
-      throw new AppError(404, 'NO_SOURCES', 'No provider-native episode ID found for this episode');
+      throwFinal('No provider-native episode ID found for this episode');
     }
 
     const resolution = await streamResolver.resolveWithRetry(
@@ -294,15 +407,26 @@ export const animeController = {
       epNum,
       undefined,
       providerEpisodeId,
-      { providerName: resolved.providerName as ProviderName }
+      { providerName: resolved.providerName as ProviderName, audio }
     );
 
     if (resolution.error) {
+      if (resolution.error.code === 'NO_SOURCES' && audio) {
+        collectAvailable(resolution.error.details ? { details: resolution.error.details } : null);
+        if ((resolution.error.details as { availableAudio?: unknown } | undefined)?.availableAudio || seenRaw.length > 0 || extraAvailable.length > 0) {
+          throwFinal(resolution.error.message);
+        }
+      }
       const status = resolution.error.code === 'NO_SOURCES' ? 404 : 503;
-      throw new AppError(status, resolution.error.code, resolution.error.message);
+      throw new AppError(status, resolution.error.code, resolution.error.message, resolution.error.details);
     }
 
-    res.json({ success: true, data: withProxyUrls(resolution.sources) });
+    const sources = filterSourcesForAudio(resolution.sources, audio);
+    if (sources.length === 0 && resolution.sources.length > 0 && audio) {
+      throw audioFilteredEmptyError(resolution.sources, audio, extraAvailable);
+    }
+
+    res.json({ success: true, data: withProxyUrls(sources) });
   },
 
   async getSeasonal(req: Request, res: Response) {

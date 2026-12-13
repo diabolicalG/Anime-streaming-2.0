@@ -1869,6 +1869,31 @@
   .kuro-watch-action-group .kuro-watch-action { border: 0; border-radius: 0; }
   .kuro-watch-action-group .kuro-watch-action + .kuro-watch-action { border-left: 1px solid var(--kuro-border); }
 
+  .kuro-audio-mode-toggle { display: inline-flex; align-items: stretch; border: 1px solid var(--kuro-border); border-radius: 9px; overflow: hidden; }
+  .kuro-audio-mode-toggle button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--kuro-muted);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .kuro-audio-mode-toggle button + button { border-left: 1px solid var(--kuro-border); }
+  .kuro-audio-mode-toggle button:hover:not(:disabled) { color: #fff; background: rgba(255,255,255,.04); }
+  .kuro-audio-mode-toggle button.is-active { color: #fff; background: rgba(155,108,255,.14); box-shadow: inset 0 0 0 1px rgba(155,108,255,.4); }
+  .kuro-audio-mode-toggle button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  @media (max-width: 820px) {
+    .kuro-audio-mode-toggle button { min-height: 44px; }
+  }
+
+  .kuro-dub-unavailable-notice { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
   .kuro-jump-panel {
     display: grid;
     gap: 14px;

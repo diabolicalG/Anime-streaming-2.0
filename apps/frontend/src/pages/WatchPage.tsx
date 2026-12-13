@@ -34,6 +34,10 @@ import { AnimeRail } from '../components/ui/AnimeRail';
 import { PlayerErrorBoundary } from '../components/player/PlayerErrorBoundary';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useIsCompact } from '../hooks/useIsCompact';
+import { useAudioPreference } from '../hooks/useAudioPreference';
+import { AudioModeToggle } from '../components/watch/AudioModeToggle';
+import { DubUnavailableNotice } from '../components/watch/DubUnavailableNotice';
+import { getDubUnavailable } from '../utils/sourceError';
 import type { StreamSource, AniListMedia } from '../types/streaming';
 
 const VideoPlayer = lazy(() =>
@@ -109,6 +113,8 @@ export default function WatchPage() {
   );
   const setAudioTrack = usePlayerStore((s) => s.setAudioTrack);
 
+  const [audioMode, setAudioModePersisted] = useAudioPreference();
+
   const { reactions, setReaction } = useEpisodeReactions(animeIdNum, epNum);
   const mine = reactions.data?.mine ?? null;
 
@@ -169,12 +175,14 @@ export default function WatchPage() {
   });
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['episodeSources', 'anilist', animeIdNum, epNum],
+    queryKey: ['episodeSources', 'anilist', animeIdNum, epNum, audioMode],
     queryFn: async () => {
       const { data } = await api.get<{
         success: boolean;
         data: StreamSource[];
-      }>(`/api/anime/anilist/${animeIdNum}/episodes/${epNum}/sources`);
+      }>(`/api/anime/anilist/${animeIdNum}/episodes/${epNum}/sources`, {
+        params: { audio: audioMode },
+      });
       return data.data ?? [];
     },
     enabled: !!anilistId && !!epNum && animeIdNum > 0,
@@ -240,10 +248,15 @@ export default function WatchPage() {
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
   const prefetchedNextRef = useRef<number | null>(null);
+  const userRef = useRef(user);
+  userRef.current = user;
+  const historySaveRef = useRef(history.save);
+  historySaveRef.current = history.save;
 
   useEffect(() => {
     currentTimeRef.current = 0;
     durationRef.current = 0;
+    prefetchedNextRef.current = null;
   }, [animeIdNum, epNum]);
 
   useEffect(() => {
@@ -256,16 +269,17 @@ export default function WatchPage() {
       if (Math.abs(t - lastSavedPositionRef.current) < 10) return;
       if (performance.now() - lastSaveStartRef.current < 10_000) return;
 
+      if (!userRef.current) return;
       lastSavedPositionRef.current = t;
       lastSaveStartRef.current = performance.now();
-      history.save.mutate({
+      historySaveRef.current.mutate({
         position: t,
         completed: t / d >= 0.9,
       });
     }, 15000);
 
     return () => window.clearInterval(interval);
-  }, [user, isPlaying, history.save]);
+  }, [isPlaying]);
 
   const sendBeaconSave = useCallback(
     (completed: boolean) => {
@@ -288,17 +302,18 @@ export default function WatchPage() {
     },
     [user, animeIdNum, epNum]
   );
+  const sendBeaconSaveRef = useRef(sendBeaconSave);
+  sendBeaconSaveRef.current = sendBeaconSave;
 
   useEffect(() => {
     const onHide = () => sendBeaconSave(false);
-    document.addEventListener('visibilitychange', () => {
+    const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') onHide();
-    });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pagehide', onHide);
     return () => {
-      document.removeEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') onHide();
-      });
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', onHide);
     };
   }, [sendBeaconSave]);
@@ -307,14 +322,14 @@ export default function WatchPage() {
     return () => {
       const t = currentTimeRef.current;
       const d = durationRef.current;
-      if (!user || t <= 0 || d <= 0) return;
-      void history.save.mutate({
+      if (!userRef.current || t <= 0 || d <= 0) return;
+      void historySaveRef.current.mutate({
         position: t,
         completed: t / d >= 0.9,
       });
-      sendBeaconSave(false);
+      sendBeaconSaveRef.current(false);
     };
-  }, [user, history.save, sendBeaconSave]);
+  }, []);
 
   const handleEnded = useCallback(() => {
     if (user && currentTimeRef.current > 0) {
@@ -374,14 +389,16 @@ export default function WatchPage() {
     if (t / d < 0.7) return;
     if (prefetchedNextRef.current === nextEpisode) return;
 
-    const nextKey = ['episodeSources', 'anilist', animeIdNum, nextEpisode];
+    const nextKey = ['episodeSources', 'anilist', animeIdNum, nextEpisode, audioMode];
     queryClient.prefetchQuery({
       queryKey: nextKey,
       queryFn: async () => {
         const { data } = await api.get<{
           success: boolean;
           data: StreamSource[];
-        }>(`/api/anime/anilist/${animeIdNum}/episodes/${nextEpisode}/sources`);
+        }>(`/api/anime/anilist/${animeIdNum}/episodes/${nextEpisode}/sources`, {
+          params: { audio: audioMode },
+        });
         return data.data ?? [];
       },
       staleTime: 20 * 1000,
@@ -389,7 +406,7 @@ export default function WatchPage() {
       retry: 1,
     });
     prefetchedNextRef.current = nextEpisode;
-  }, [autoPlayNext, nextEpisode, animeIdNum, queryClient]);
+  }, [autoPlayNext, nextEpisode, animeIdNum, queryClient, audioMode]);
 
   useEffect(() => {
     if (!showAutoNext) return;
@@ -426,7 +443,8 @@ export default function WatchPage() {
   const { data: mapping } = useProviderMapping(animeIdNum);
   const providerId = mapping?.providerId ?? null;
   const { data: animeInfo } = useAnimeInfo(providerId);
-  const fallbackTotal = epCount ?? animeInfo?.episodesList?.length ?? 12;
+  const providerCount = animeInfo?.episodesList?.length ?? 0;
+  const fallbackTotal = epCount ?? (providerCount > 0 ? providerCount : 0);
   const allEpisodeNumbers = useMemo(
     () => Array.from({ length: fallbackTotal }, (_, i) => i + 1),
     [fallbackTotal]
@@ -504,6 +522,7 @@ export default function WatchPage() {
   }, [anime.data?.recommendations?.nodes]);
 
   const isCompleted = history.history.data?.completed === true;
+  const dubUnavailable = getDubUnavailable(error);
 
   if (isLoading) {
     return (
@@ -521,11 +540,20 @@ export default function WatchPage() {
       <div className="kuro-container kuro-page" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
         <div className="kuro-panel" style={{ padding: 32, textAlign: 'center', maxWidth: 420 }}>
           <h2 style={{ margin: '0 0 12px 0', color: '#fff', fontSize: 20 }}>Unable to Load Stream</h2>
-          <p className="kuro-page-copy" style={{ margin: '0 0 24px 0' }}>
-            {error
-              ? 'Something went wrong while fetching this episode.'
-              : 'No playable sources found for this episode.'}
-          </p>
+          {dubUnavailable ? (
+            <div style={{ margin: '0 0 24px 0' }}>
+              <DubUnavailableNotice
+                availableAudio={dubUnavailable.availableAudio}
+                onWatchSub={() => setAudioModePersisted('sub')}
+              />
+            </div>
+          ) : (
+            <p className="kuro-page-copy" style={{ margin: '0 0 24px 0' }}>
+              {error
+                ? 'Something went wrong while fetching this episode.'
+                : 'No playable sources found for this episode.'}
+            </p>
+          )}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
             <button
               type="button"
@@ -565,7 +593,10 @@ export default function WatchPage() {
                 >
                   <VideoPlayer
                     source={currentSource}
-                    onSourceExpired={() => void refetch()}
+                    onSourceExpired={() => {
+                      setSources([]);
+                      void refetch();
+                    }}
                     initialTime={initialTimeForEpisode}
                     preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
                     onEnded={handleEnded}
@@ -661,6 +692,9 @@ export default function WatchPage() {
               </div>
               <div className="kuro-selector-row">
                 <SubtitleMenuMobile />
+              </div>
+              <div className="kuro-selector-row">
+                <AudioModeToggle audioMode={audioMode} onSelect={setAudioModePersisted} />
               </div>
               <div className="kuro-selector-row">
                 <button
@@ -814,7 +848,10 @@ export default function WatchPage() {
                   >
                     <VideoPlayer
                       source={currentSource}
-                      onSourceExpired={() => void refetch()}
+                      onSourceExpired={() => {
+                      setSources([]);
+                      void refetch();
+                    }}
                       initialTime={initialTimeForEpisode}
                       preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
                       onEnded={handleEnded}
@@ -896,13 +933,7 @@ export default function WatchPage() {
                     <ServerIcon size={14} /> Server
                   </button>
 
-                  <button
-                    type="button"
-                    className="kuro-watch-action"
-                    title="Sub/Dub — not yet split by language in this build"
-                  >
-                    SUB <span style={{ opacity: 0.4 }}>/ DUB</span>
-                  </button>
+                  <AudioModeToggle audioMode={audioMode} onSelect={setAudioModePersisted} />
 
                   <button
                     type="button"

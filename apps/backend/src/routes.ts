@@ -28,12 +28,12 @@ router.use('/user', userRoutes);
 // Anime routes (public)
 router.get('/anime/search', animeController.search);
 router.get('/anime/search/anilist', animeController.searchAnilist);
+router.get('/anime/seasonal', animeController.getSeasonal);
+router.get('/anime/browse', animeController.getBrowse);
 router.get('/anime/:id', animeController.getAnimeInfo);
 router.get('/anime/anilist/:id', animeController.getAnilistDetail);
 router.get('/anime/:id/episodes/:episode/sources', animeController.getEpisodeSources);
 router.get('/anime/anilist/:id/episodes/:episode/sources', animeController.getAnilistEpisodeSources);
-router.get('/anime/seasonal', animeController.getSeasonal);
-router.get('/anime/browse', animeController.getBrowse);
 router.get('/anime/anilist/:id/recommendations', animeController.getRecommendations);
 router.get('/anime/anilist/:id/resolve', animeController.resolveProviderId);
 

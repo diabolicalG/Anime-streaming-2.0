@@ -292,9 +292,10 @@ export class MiruroProvider implements StreamingProvider {
   private findEpisodeId(
     data: MiruroEpisodesResponse,
     episodeNumber: number,
+    audio?: 'sub' | 'dub',
   ): { provider: string; category: string; slug: string } | null {
     const providers = data.providers ?? {};
-    const categories: Array<'sub' | 'dub'> = ['sub', 'dub'];
+    const categories: Array<'sub' | 'dub'> = audio ? [audio] : ['sub', 'dub'];
 
     for (const provider of Object.keys(providers)) {
       const providerData = providers[provider];
@@ -361,6 +362,7 @@ export class MiruroProvider implements StreamingProvider {
   async getEpisodeSources(
     providerId: string,
     providerEpisodeId: string,
+    audio?: 'sub' | 'dub',
   ): Promise<StreamSource[]> {
     const anilistId = Number(providerId);
     const episodeNumber = Number(providerEpisodeId);
@@ -383,7 +385,7 @@ export class MiruroProvider implements StreamingProvider {
       'episodes',
     );
 
-    const resolved = this.findEpisodeId(episodes, episodeNumber);
+    const resolved = this.findEpisodeId(episodes, episodeNumber, audio);
     if (!resolved) {
       return [];
     }

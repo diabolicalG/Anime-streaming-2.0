@@ -1,10 +1,11 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { AudioModeToggle } from '../watch/AudioModeToggle';
 
 interface PlayerControlsBarProps {
   selectedEpisode: number;
   totalEpisodes: number;
   audioMode: 'sub' | 'dub';
-  toggleAudioMode: () => void;
+  onAudioModeChange: (m: 'sub' | 'dub') => void;
   handleEpisodeSelect: (episode: number) => void;
 }
 
@@ -12,7 +13,7 @@ export function PlayerControlsBar({
   selectedEpisode,
   totalEpisodes,
   audioMode,
-  toggleAudioMode,
+  onAudioModeChange,
   handleEpisodeSelect,
 }: PlayerControlsBarProps) {
   return (
@@ -31,12 +32,7 @@ export function PlayerControlsBar({
       >
         <ChevronRight size={20} />
       </button>
-      <button
-        className={`kuro-player-control-btn ${audioMode === 'dub' ? 'is-active' : ''}`}
-        onClick={toggleAudioMode}
-      >
-        {audioMode.toUpperCase()}
-      </button>
+      <AudioModeToggle audioMode={audioMode} onSelect={onAudioModeChange} />
     </div>
   );
 }

@@ -99,6 +99,16 @@ const DETAIL_QUERY = gql`
           node { ...MediaFields }
         }
       }
+      source
+      tags {
+        id
+        name
+        category
+        rank
+        isGeneralSpoiler
+        isMediaSpoiler
+        isAdult
+      }
     }
   }
   ${MEDIA_FRAGMENT}

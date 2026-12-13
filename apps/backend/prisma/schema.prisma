@@ -89,14 +89,15 @@ model EpisodeReaction {
 }
 
 model UserPreferences {
-  id            String @id @default(cuid())
-  userId        String @unique
-  theme         String @default("dark")
-  autoPlayNext  Boolean @default(true)
-  skipIntro     Boolean @default(false)
-  subtitleLang  String @default("en")
-  videoQuality  String @default("auto")
-  user          User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id              String @id @default(cuid())
+  userId          String @unique
+  theme           String @default("dark")
+  autoPlayNext    Boolean @default(true)
+  skipIntro       Boolean @default(false)
+  subtitleLang    String @default("en")
+  videoQuality    String @default("auto")
+  audioPreference String @default("sub")
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 enum Role {

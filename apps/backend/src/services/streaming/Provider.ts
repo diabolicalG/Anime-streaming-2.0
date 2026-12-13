@@ -66,7 +66,40 @@ export interface StreamingProvider {
   getAnimeInfo(providerId: string): Promise<ProviderDetail>;
   getEpisodeSources(
     providerId: string,
-    providerEpisodeId: string
+    providerEpisodeId: string,
+    audio?: 'sub' | 'dub'
   ): Promise<StreamSource[]>;
   healthCheck(): Promise<boolean>;
+}
+
+export type AudioKind = 'sub' | 'dub';
+
+/**
+ * Filter sources by requested audio mode.
+ * - No audio requested: keep everything (provider default, backward compatible).
+ * - Tagged sources: keep only matching audio, drop the opposite mode.
+ * - Untagged sources: audio mode is unknown, so keep only for 'sub'
+ *   (most providers' default/untagged streams are sub) and drop for 'dub'
+ *   rather than presenting wrong-mode audio as dub.
+ */
+export function filterSourcesForAudio<T extends { audio?: AudioKind }>(
+  sources: T[],
+  audio?: AudioKind
+): T[] {
+  if (!audio) return sources;
+  return sources.filter((s) => {
+    if (s.audio) return s.audio === audio;
+    return audio === 'sub';
+  });
+}
+
+/** Distinct tagged audio values present in a source list. */
+export function availableAudioOf(
+  sources: Array<{ audio?: AudioKind }>
+): AudioKind[] {
+  const seen = new Set<AudioKind>();
+  for (const s of sources) {
+    if (s.audio) seen.add(s.audio);
+  }
+  return [...seen];
 }

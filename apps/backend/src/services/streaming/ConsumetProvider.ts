@@ -36,7 +36,7 @@ export class ConsumetProvider implements StreamingProvider {
   readonly name = 'consumet' as const;
   readonly baseUrl: string;
   readonly priority = 1;
-  readonly supportsDub = true;
+  readonly supportsDub = false;
   readonly supportsSub = true;
 
   private client: AxiosInstance;
@@ -93,7 +93,7 @@ export class ConsumetProvider implements StreamingProvider {
     };
   }
 
-  async getEpisodeSources(providerId: string, providerEpisodeId: string): Promise<StreamSource[]> {
+  async getEpisodeSources(providerId: string, providerEpisodeId: string, _audio?: 'sub' | 'dub'): Promise<StreamSource[]> {
     const { data } = await this.client.get('/anime/gogoanime/watch', {
       params: { episodeId: providerEpisodeId },
     });

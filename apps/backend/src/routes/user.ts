@@ -17,6 +17,7 @@ const preferencesSchema = z.object({
   skipIntro: z.boolean().optional(),
   subtitleLang: z.string().min(1).max(16).optional(),
   videoQuality: z.string().min(1).max(16).optional(),
+  audioPreference: z.enum(['auto', 'sub', 'dub']).optional(),
 });
 
 const profileSchema = z.object({

@@ -5,7 +5,6 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './providers/AuthProvider';
-import { QueryProvider } from './providers/QueryProvider';
 import '@fontsource/inter';
 import './app.css';
 
@@ -64,11 +63,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthProvider>
-          <QueryProvider>
-            <RootErrorBoundary>
-              <App />
-            </RootErrorBoundary>
-          </QueryProvider>
+          <RootErrorBoundary>
+            <App />
+          </RootErrorBoundary>
         </AuthProvider>
       </BrowserRouter>
       <ReactQueryDevtools initialIsOpen={false} />

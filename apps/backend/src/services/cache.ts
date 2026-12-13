@@ -74,7 +74,7 @@ export const episodeCache = new CacheService('episode');
 
 episodeCache.clear = async (): Promise<void> => {
   try {
-    const keys = await redis.keys('ep:*');
+    const keys = await redis.keys('episode:ep:*');
     if (keys.length > 0) {
       await redis.del(...keys);
     }

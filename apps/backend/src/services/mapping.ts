@@ -152,19 +152,14 @@ async function resolveProviderId(
   // Direct-resolve providers accept AniList IDs natively — no probing needed.
   // A probe would call getAnimeInfo(), which is slow (scrapes upstreams) and
   // unnecessary since these providers can serve any episode by number.
+  // This is an unverified candidate (no health/support probe), so it is
+  // intentionally NOT written to the 7-day mapping cache.
   for (const provider of providers) {
     if (!DIRECT_RESOLVE_PROVIDERS.has(provider.name)) continue;
 
     console.log(
       `[mapping] Resolving ${anilistId} directly via ${provider.name}`
     );
-    const mapping = {
-      providerId: String(anilistId),
-      providerName: provider.name,
-      score: 1,
-      resolvedAt: new Date().toISOString(),
-    };
-    await mappingCache.set(cacheKey, mapping, 7 * 24 * 60 * 60);
     return {
       providerId: String(anilistId),
       providerName: provider.name,

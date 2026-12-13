@@ -138,7 +138,8 @@ describe('StreamResolver', () => {
 
       const result = await streamResolver.resolveSources(255997, 1, 'test-episode-id');
       expect(result.sources[0].qualityTier).toBe('HD');
-      expect(result.sources[0].resolution).toBe('480p');
+      // Resolution is parsed from the quality label, not fabricated from tier.
+      expect(result.sources[0].resolution).toBe('720p');
     });
 
     it('should produce FHD quality from 1080p source quality', async () => {

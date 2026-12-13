@@ -60,6 +60,11 @@ const MEDIA_FRAGMENT = gql`
         name
       }
     }
+    nextAiringEpisode {
+      airingAt
+      timeUntilAiring
+      episode
+    }
     trailer {
       id
       site
@@ -98,6 +103,24 @@ const DETAIL_QUERY = gql`
           rating
         }
       }
+      relations {
+        edges {
+          relationType
+          node {
+            ...MediaFields
+          }
+        }
+      }
+      source
+      tags {
+        id
+        name
+        category
+        rank
+        isGeneralSpoiler
+        isMediaSpoiler
+        isAdult
+      }
     }
   }
   ${MEDIA_FRAGMENT}
@@ -128,7 +151,6 @@ const BROWSE_QUERY = gql`
     $format: MediaFormat
     $season: MediaSeason
     $seasonYear: Int
-    $year: Int
     $page: Int
     $perPage: Int
   ) {
@@ -270,7 +292,7 @@ export const anilistService = {
       status: filters.status,
       format: filters.format,
       season: filters.season,
-      seasonYear: filters.seasonYear,
+      seasonYear: filters.seasonYear ?? filters.year,
       page: filters.page ?? 1,
       perPage: filters.perPage ?? 20,
     });

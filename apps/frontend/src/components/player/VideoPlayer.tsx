@@ -100,6 +100,7 @@ export function VideoPlayer({
   } = useHls(videoRef.current, source?.url ?? null, {
     referrer: source?.referrer,
     headers: source?.headers,
+    isM3U8: source?.isM3U8,
   });
 
   const callbacksRef = useRef({

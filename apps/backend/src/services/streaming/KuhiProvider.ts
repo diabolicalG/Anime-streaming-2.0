@@ -171,6 +171,7 @@ export class KuhiProvider implements StreamingProvider {
   private mapStreams(
     streams: KuhiStream[] | undefined,
     fallbackSubtitles: SubtitleTrack[],
+    audio: 'sub' | 'dub',
   ): StreamSource[] {
     return (streams || [])
       .filter((s) => s.type !== 'embed')
@@ -184,6 +185,7 @@ export class KuhiProvider implements StreamingProvider {
           subtitles:
             trackSubtitles.length > 0 ? trackSubtitles : fallbackSubtitles,
           referrer: s.referer,
+          audio,
         };
       });
   }
@@ -191,10 +193,12 @@ export class KuhiProvider implements StreamingProvider {
   async getEpisodeSources(
     providerId: string,
     providerEpisodeId: string,
+    audio?: 'sub' | 'dub',
   ): Promise<StreamSource[]> {
+    const audioType = audio ?? 'sub';
     const base =
       `${this.baseUrl}/anime/extract/${encodeURIComponent(providerId)}` +
-      `?e=${encodeURIComponent(providerEpisodeId)}&type=sub`;
+      `?e=${encodeURIComponent(providerEpisodeId)}&type=${audioType}`;
 
     const attempt = async (prov: string): Promise<StreamSource[]> => {
       const res = await fetch(`${base}&provider=${prov}`, {
@@ -206,6 +210,7 @@ export class KuhiProvider implements StreamingProvider {
       const streams = this.mapStreams(
         data.streams,
         mapSubtitles(data.subtitles),
+        audioType,
       );
       if (streams.length === 0) {
         throw new Error(`[kuhi] ${prov} returned 0 streams`);

@@ -11,6 +11,7 @@
     "dev:miruro": "cd ../../Miruro API && ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8001",
     "dev:moviebox": "cd ../../moviebox-mobile-api && ./venv/bin/python -m uvicorn moviebox_api_server:app --host 0.0.0.0 --port 8002",
     "dev:server": "NODE_NO_WARNINGS=1 tsx watch src/index.ts",
+    "dev:scheduler": "NODE_NO_WARNINGS=1 tsx watch src/scheduler.ts",
     "dev:setup": "bash ../../start_all_services.sh",
     "dev": "npm run dev:setup && npm run dev:server",
     "start:anivexa": "PORT=4000 npm --prefix ../anivexa-api start",

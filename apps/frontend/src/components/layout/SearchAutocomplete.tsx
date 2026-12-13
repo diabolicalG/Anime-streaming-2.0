@@ -12,6 +12,7 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
   const [loading, setLoading] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -22,6 +23,7 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
     setLoading(false);
     setHighlighted(-1);
     setOpen(false);
+    setError(false);
   }, []);
 
   useEffect(() => {
@@ -47,6 +49,7 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
 
       setOpen(true);
       setHighlighted(-1);
+      setError(false);
 
       const requestId = ++requestCounterRef.current;
       setLoading(true);
@@ -62,12 +65,14 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
           if (requestId !== requestCounterRef.current) return;
           setSuggestions(result.media.slice(0, MAX_SUGGESTIONS));
           setLoading(false);
+          setError(false);
           setOpen(true);
         } catch {
           if (requestId !== requestCounterRef.current) return;
           setSuggestions([]);
           setLoading(false);
-          setOpen(false);
+          setError(true);
+          setOpen(true);
         }
       }, DEBOUNCE_MS);
     },
@@ -128,6 +133,10 @@ export function SearchAutocomplete({ onSelect }: { onSelect: (anime: AniListMedi
           {loading ? (
             <div className="kuro-suggestion kuro-suggestion-loading" role="option">
               Searching…
+            </div>
+          ) : error ? (
+            <div className="kuro-suggestion kuro-suggestion-empty" role="option">
+              Suggestions unavailable
             </div>
           ) : suggestions.length === 0 ? (
             <div className="kuro-suggestion kuro-suggestion-empty" role="option">

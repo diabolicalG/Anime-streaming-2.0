@@ -7,6 +7,9 @@ export interface StreamSource {
   referrer?: string;
   sourceLabel?: string;
   audio?: 'sub' | 'dub';
+  resolution?: string;
+  qualityTier?: string;
+  provider?: string;
 }
 
 export interface SubtitleTrack {

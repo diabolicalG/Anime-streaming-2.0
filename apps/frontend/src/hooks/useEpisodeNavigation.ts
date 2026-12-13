@@ -35,10 +35,11 @@ export function useEpisodeNavigation({
   const { data: animeInfo } = useAnimeInfo(providerId);
 
   const episodesData = animeInfo?.episodesList ?? null;
-  const fallbackTotal = totalEpisodes ?? (episodesData?.length ?? 12);
+  const providerCount = episodesData?.length ?? 0;
+  const fallbackTotal = totalEpisodes ?? (providerCount > 0 ? providerCount : 0);
 
   const episodes: EpisodeEntry[] = useMemo(() => {
-    if (episodesData) {
+    if (episodesData && episodesData.length > 0) {
       return [...episodesData]
         .map((ep) => ({ number: ep.number, title: ep.title }))
         .sort((a, b) => a.number - b.number);

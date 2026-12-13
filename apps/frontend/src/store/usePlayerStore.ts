@@ -28,7 +28,9 @@ interface PlayerState {
   subtitleStyle: SubtitleStyle;
   audioTrack: number;
   audioTracks: AudioTrackInfo[];
+  audioMode: 'sub' | 'dub';
 
+  setAudioMode: (mode: 'sub' | 'dub') => void;
   setManifestSubtitles: (tracks: SubtitleTrack[]) => void;
   setAudioTracks: (tracks: AudioTrackInfo[]) => void;
   setResumePosition: (position: number) => void;
@@ -71,12 +73,15 @@ const initialState = {
   subtitleStyle: 'default' as SubtitleStyle,
   audioTrack: -1,
   audioTracks: [] as AudioTrackInfo[],
+  audioMode: 'sub' as 'sub' | 'dub',
 };
 
 export const usePlayerStore = create<PlayerState>()(
   persist(
     (set) => ({
       ...initialState,
+
+      setAudioMode: (audioMode) => set({ audioMode }),
 
       setSources: (sources) => {
         const first = sources[0] ?? null;
@@ -85,9 +90,12 @@ export const usePlayerStore = create<PlayerState>()(
           sources,
           currentSource: first,
           subtitles,
-          currentSubtitle: pickDefaultSubtitle(subtitles),
+          currentSubtitle:
+            first?.audio === 'dub' ? null : pickDefaultSubtitle(subtitles),
           currentTime: 0,
           duration: 0,
+          audioTrack: -1,
+          audioTracks: [],
         });
       },
 
@@ -95,9 +103,11 @@ export const usePlayerStore = create<PlayerState>()(
         const subtitles = source.subtitles ?? [];
         set({
           currentSource: source,
-          quality: source.quality,
           subtitles,
-          currentSubtitle: pickDefaultSubtitle(subtitles),
+          currentSubtitle:
+            source.audio === 'dub' ? null : pickDefaultSubtitle(subtitles),
+          audioTrack: -1,
+          audioTracks: [],
         });
       },
 
@@ -140,6 +150,7 @@ export const usePlayerStore = create<PlayerState>()(
         playbackRate: state.playbackRate,
         subtitleStyle: state.subtitleStyle,
         quality: state.quality,
+        audioMode: state.audioMode,
       }),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<PlayerState>;
@@ -155,6 +166,10 @@ export const usePlayerStore = create<PlayerState>()(
               | 'high-contrast'
               | undefined) ?? current.subtitleStyle,
           quality: p.quality ?? current.quality,
+          audioMode:
+            p.audioMode === 'sub' || p.audioMode === 'dub'
+              ? p.audioMode
+              : current.audioMode,
         };
       },
     }

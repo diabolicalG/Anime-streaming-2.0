@@ -1,4 +1,4 @@
-import { ProviderName, ProviderDetail, ProviderSearchResult, StreamSource, PROVIDER_NAMES } from './Provider';
+import { ProviderName, ProviderDetail, ProviderSearchResult, StreamSource, PROVIDER_NAMES, filterSourcesForAudio, availableAudioOf, AudioKind } from './Provider';
 import { ConsumetProvider } from './ConsumetProvider';
 import { AnivexaProvider } from './AnivexaProvider';
 import { KuhiProvider } from './KuhiProvider';
@@ -155,7 +155,9 @@ class ProviderRegistry {
             () => provider.getAnimeInfo(providerId)
           );
           if (res) {
-            await animeCache.set(cacheKey, res, CACHE_TTL.ANIME);
+            if (res.episodesList?.length > 0) {
+              await animeCache.set(cacheKey, res, CACHE_TTL.ANIME);
+            }
             return res;
           }
           throw new Error(`[${provider.name}] Empty anime info`);
@@ -166,91 +168,125 @@ class ProviderRegistry {
       const agg = error as AggregateError;
       const lastError = agg?.errors?.[0] as Error | undefined;
       console.warn('All providers failed getAnimeInfo:', agg?.errors ?? error);
+      if (isPotentialAniListId) {
+        void mappingService.invalidateMapping(parseInt(providerId, 10));
+      }
       throw lastError || new Error('All providers failed');
     }
   }
 
   async getEpisodeSourcesWithFallback(
     providerId: string,
-    providerEpisodeId: string
+    providerEpisodeId: string,
+    audio?: AudioKind
   ): Promise<StreamSource[]> {
-    const cacheKey = `ep:${providerId}:${providerEpisodeId}`;
-    const cached = await episodeCache.get<StreamSource[]>(cacheKey);
-    if (cached) return cached;
-
+    const audioKey = audio ?? 'any';
     const isPotentialAniListId = /^\d+$/.test(providerId);
 
+    let resolved: { providerId: string; providerName: string } | null = null;
     if (isPotentialAniListId) {
       const anilistId = parseInt(providerId, 10);
-      const resolved = await mappingService.resolveProviderId(anilistId);
-      if (resolved) {
-        const resolvedProvider = this.getProvider(
-          resolved.providerName as ProviderName
-        );
-        if (!resolvedProvider) {
-          throw new Error(
-            `Resolved provider '${resolved.providerName}' not found`
-          );
-        }
-
-        // Translate episode number to provider-specific episode id.
-        const episodeId = await this.resolveEpisodeId(
-          resolvedProvider.name,
-          resolved.providerId,
-          providerEpisodeId
-        );
-
-        const sources = await providerCircuitBreakers.wrapEpisodeSources(
-          resolvedProvider.name,
-          () => resolvedProvider.getEpisodeSources(resolved.providerId, episodeId)
-        );
-
-        if (sources.length > 0) {
-          await episodeCache.set(cacheKey, sources, CACHE_TTL.EPISODE_SOURCES);
-          return sources;
-        }
-        throw new Error('No stream sources available from resolved provider');
+      try {
+        resolved = await mappingService.resolveProviderId(anilistId);
+      } catch {
+        resolved = null;
       }
     }
 
-    const providers = this.getAllProviders();
-
-    try {
-      const sources = await Promise.any(
-        providers.map(async (provider) => {
-          const episodeId = await this.resolveEpisodeId(
-            provider.name,
-            providerId,
-            providerEpisodeId
-          );
-          const res = await providerCircuitBreakers.wrapEpisodeSources(
-            provider.name,
-            () => provider.getEpisodeSources(providerId, episodeId)
-          );
-          if (res.length > 0) {
-            await episodeCache.set(cacheKey, res, CACHE_TTL.EPISODE_SOURCES);
-            return res;
-          }
-          throw new Error(`[${provider.name}] Empty episode sources`);
-        })
-      );
-      return sources;
-    } catch (error) {
-      const agg = error as AggregateError;
-      const lastError = agg?.errors?.[0] as Error | undefined;
-      console.warn('All providers failed getEpisodeSources:', agg?.errors ?? error);
-      throw lastError || new Error('No stream sources available from any provider');
+    // Ordered candidates: mapped provider first (with its mapped id), then
+    // every remaining registered provider in priority order with the
+    // caller's id (numeric AniList ids work for anivexa/miruro/kuhi;
+    // consumet with a numeric id will fail upstream honestly).
+    const candidates: Array<{ provider: ProviderInstance; providerId: string }> = [];
+    const seen = new Set<string>();
+    const pushCandidate = (name: string, pid: string) => {
+      if (seen.has(name)) return;
+      const provider = this.getProvider(name as ProviderName);
+      if (!provider) return;
+      seen.add(name);
+      candidates.push({ provider, providerId: pid });
+    };
+    if (resolved) pushCandidate(resolved.providerName, resolved.providerId);
+    for (const provider of this.getAllProviders()) {
+      const pid =
+        resolved && provider.name === resolved.providerName
+          ? resolved.providerId
+          : providerId;
+      pushCandidate(provider.name, pid);
     }
+
+    const errors: Error[] = [];
+    const seenRaw: StreamSource[] = [];
+
+    for (const { provider, providerId: pid } of candidates) {
+      const cacheKey = `ep:${provider.name}:${pid}:${providerEpisodeId}:${audioKey}`;
+      const cached = await episodeCache.get<StreamSource[]>(cacheKey);
+      if (cached) {
+        const filteredCached = filterSourcesForAudio(cached, audio);
+        if (filteredCached.length > 0) return filteredCached;
+      }
+
+      try {
+        const episodeId = await this.resolveEpisodeId(
+          provider.name,
+          pid,
+          providerEpisodeId
+        );
+        const raw = await providerCircuitBreakers.wrapEpisodeSources(
+          provider.name,
+          () => provider.getEpisodeSources(pid, episodeId, audio)
+        );
+        const filtered = filterSourcesForAudio(raw, audio);
+        if (filtered.length > 0) {
+          await episodeCache.set(cacheKey, filtered, CACHE_TTL.EPISODE_SOURCES);
+          return filtered;
+        }
+        seenRaw.push(...raw);
+        errors.push(
+          new Error(
+            raw.length > 0
+              ? `[${provider.name}] No ${audio} sources (filtered out ${raw.length})`
+              : `[${provider.name}] Empty episode sources`
+          )
+        );
+      } catch (err) {
+        errors.push(err as Error);
+      }
+    }
+
+    if (isPotentialAniListId) {
+      void mappingService.invalidateMapping(parseInt(providerId, 10));
+    }
+
+    if (audio === 'dub' && seenRaw.length > 0) {
+      const err = new Error('No dub sources available from any provider') as Error & {
+        code?: string;
+        details?: unknown;
+      };
+      err.code = 'NO_SOURCES';
+      err.details = {
+        requestedAudio: 'dub',
+        availableAudio: availableAudioOf(seenRaw),
+      };
+      throw err;
+    }
+
+    console.warn('All providers failed getEpisodeSources:', errors);
+    throw errors[errors.length - 1] || new Error('No stream sources available from any provider');
   }
 
   async getEpisodeSourcesFromProvider(
     providerName: ProviderName,
     providerId: string,
-    providerEpisodeId: string
+    providerEpisodeId: string,
+    audio?: AudioKind
   ): Promise<StreamSource[]> {
-    const cacheKey = `ep:${providerId}:${providerEpisodeId}`;
+    const cacheKey = `ep:${providerName}:${providerId}:${providerEpisodeId}:${audio ?? 'any'}`;
     const cached = await episodeCache.get<StreamSource[]>(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      const filteredCached = filterSourcesForAudio(cached, audio);
+      if (filteredCached.length > 0) return filteredCached;
+    }
 
     const provider = this.getProvider(providerName);
     if (!provider) throw new Error(`Provider '${providerName}' not found`);
@@ -262,13 +298,25 @@ class ProviderRegistry {
     );
 
     try {
-      const sources = await providerCircuitBreakers.wrapEpisodeSources(
+      const raw = await providerCircuitBreakers.wrapEpisodeSources(
         providerName,
-        () => provider.getEpisodeSources(providerId, episodeId)
+        () => provider.getEpisodeSources(providerId, episodeId, audio)
       );
+      const sources = filterSourcesForAudio(raw, audio);
       if (sources.length > 0) {
         await episodeCache.set(cacheKey, sources, CACHE_TTL.EPISODE_SOURCES);
         return sources;
+      }
+      if (audio === 'dub' && raw.length > 0) {
+        const err = new Error(
+          `No dub sources available from provider ${providerName}`
+        ) as Error & { code?: string; details?: unknown };
+        err.code = 'NO_SOURCES';
+        err.details = {
+          requestedAudio: 'dub',
+          availableAudio: availableAudioOf(raw),
+        };
+        throw err;
       }
       throw new Error(
         `No stream sources available from provider ${providerName}`

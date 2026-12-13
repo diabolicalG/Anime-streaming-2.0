@@ -4,7 +4,6 @@ import {
   StreamSource,
   ProviderSearchResult,
   ProviderDetail,
-  EpisodeInfo,
 } from './Provider';
 
 interface AnivexaWatchResponse {
@@ -69,32 +68,14 @@ export class AnivexaProvider implements StreamingProvider {
     return [];
   }
 
-  async getAnimeInfo(providerId: string): Promise<ProviderDetail> {
-    const anilistId = Number(providerId);
-    if (!Number.isFinite(anilistId) || anilistId <= 0) {
-      throw new Error(
-        `AnivexaProvider needs a numeric AniList ID, got: ${providerId}`
-      );
-    }
-    const episodesList: EpisodeInfo[] = [];
-    return {
-      id: providerId,
-      title: `AniList ${providerId}`,
-      synonyms: [],
-      image: '',
-      cover: '',
-      description: '',
-      type: 'TV',
-      status: 'RELEASING',
-      episodes: 0,
-      genres: [],
-      episodesList,
-    };
+  async getAnimeInfo(_providerId: string): Promise<ProviderDetail> {
+    throw new Error('AnivexaProvider does not provide anime info');
   }
 
   async getEpisodeSources(
     providerId: string,
-    providerEpisodeId: string
+    providerEpisodeId: string,
+    audio?: 'sub' | 'dub'
   ): Promise<StreamSource[]> {
     const stripped = providerEpisodeId.replace(/^\/+/, '');
     if (stripped.startsWith('watch/')) {
@@ -110,7 +91,7 @@ export class AnivexaProvider implements StreamingProvider {
       throw new Error(`AnivexaProvider: cannot resolve AniList ID`);
     }
 
-    const audioOrder = ['dub', 'sub'] as const;
+    const audioOrder = audio ? [audio] : (['dub', 'sub'] as const);
     let lastError: Error | null = null;
 
     for (const prov of AnivexaProvider.PROVIDER_PATHS) {
@@ -163,7 +144,7 @@ export class AnivexaProvider implements StreamingProvider {
       ? 'https://animeonsen.xyz/'
       : 'https://embed.settlar.io/';
 
-    const audioMatch = path.match(/\/watch\/[^/]+\/[^/]+\/(sub|dub)\//);
+    const audioMatch = path.match(/(?:^|\/)watch\/[^/]+\/[^/]+\/(sub|dub)\//);
     const audio: 'sub' | 'dub' = audioMatch?.[1] === 'dub' ? 'dub' : 'sub';
 
     return rawStreams.map((s) => {

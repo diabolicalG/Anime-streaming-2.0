@@ -14,7 +14,6 @@ import { anilistApi } from '../services/anilist';
 import { api } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
-import { useAuthStore } from '../store/useAuthStore';
 import { VideoPlayer } from '../components/player/VideoPlayer';
 import { AnimeCard } from '../components/ui/AnimeCard';
 import { DetailHeader } from '../components/ui/DetailHeader';
@@ -26,6 +25,10 @@ import { RelatedRail } from '../components/ui/RelatedRail';
 import { CountdownTimer } from '../components/ui/CountdownTimer';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useIsCompact } from '../hooks/useIsCompact';
+import { useAudioPreference } from '../hooks/useAudioPreference';
+import { AudioModeToggle } from '../components/watch/AudioModeToggle';
+import { DubUnavailableNotice } from '../components/watch/DubUnavailableNotice';
+import { getDubUnavailable } from '../utils/sourceError';
 import type { AniListMedia } from '../types/streaming';
 import type { StreamSource } from '../types/streaming';
 
@@ -55,13 +58,11 @@ export default function AnimeDetailPage() {
   const navigate = useNavigate();
   const isCompact = useIsCompact();
 
-  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  const userPrefs = useAuthStore((state) => state.user?.preferences);
-  const setUser = useAuthStore((state) => state.setUser);
-
   const {
     setSources,
+    sources,
     currentSource,
+    selectSource,
     subtitles,
     currentSubtitle,
     selectSubtitle,
@@ -72,7 +73,9 @@ export default function AnimeDetailPage() {
   } = usePlayerStore(
     useShallow((state) => ({
       setSources: state.setSources,
+      sources: state.sources,
       currentSource: state.currentSource,
+      selectSource: state.selectSource,
       subtitles: state.subtitles,
       currentSubtitle: state.currentSubtitle,
       selectSubtitle: state.selectSubtitle,
@@ -85,9 +88,8 @@ export default function AnimeDetailPage() {
 
   const [selectedEpisode, setSelectedEpisode] = useState<number>(1);
   const [epSearch, setEpSearch] = useState('');
-  const [audioMode, setAudioMode] = useState<'sub' | 'dub'>(
-    userPrefs?.audioPreference === 'dub' ? 'dub' : 'sub'
-  );
+  const [audioMode, setAudioModePersisted] = useAudioPreference();
+  const [failedSourceUrls, setFailedSourceUrls] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<'episodes' | 'related'>('episodes');
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const [chunkIndex, setChunkIndex] = useState(0);
@@ -131,10 +133,11 @@ export default function AnimeDetailPage() {
     retry: 1,
   });
 
-  // Clear sources when episode changes
+  // Clear sources when episode or audio mode changes
   useEffect(() => {
     setSources([]);
-  }, [selectedEpisode, setSources]);
+    setFailedSourceUrls(new Set());
+  }, [selectedEpisode, audioMode, setSources]);
 
   // Populate sources when fetch resolves
   useEffect(() => {
@@ -187,16 +190,18 @@ export default function AnimeDetailPage() {
     },
   });
 
-  const toggleAudioMode = () => {
-    const next = audioMode === 'sub' ? 'dub' : 'sub';
-    setAudioMode(next);
-    if (isAuthenticated && userPrefs) {
-      void api.post('/api/user/preferences', { ...userPrefs, audioPreference: next })
-        .then((res) => {
-          if (res.data?.data?.user) setUser(res.data.data.user);
-        })
-        .catch(() => {});
-    }
+  const handlePlayerError = () => {
+    if (!currentSource) return;
+    const failed = new Set(failedSourceUrls);
+    failed.add(currentSource.url);
+    setFailedSourceUrls(failed);
+    const next = sources.find((s) => !failed.has(s.url));
+    if (next) selectSource(next);
+  };
+
+  const handleSourceExpired = () => {
+    setSources([]);
+    void sourceQuery.refetch();
   };
 
   const filteredEpisodes = Array.from({ length: totalEpisodes }, (_, i) => i + 1)
@@ -232,6 +237,9 @@ export default function AnimeDetailPage() {
       <div className="kuro-container kuro-page">
         <div className="kuro-page-note">
           This title could not be loaded.{' '}
+          <button className="kuro-button" onClick={() => void animeQuery.refetch()}>
+            Retry
+          </button>{' '}
           <button className="kuro-button" onClick={() => navigate('/anime')}>
             Back to home
           </button>
@@ -241,6 +249,7 @@ export default function AnimeDetailPage() {
   }
 
   const title = anime.title.english || anime.title.romaji || anime.title.userPreferred;
+  const dubUnavailable = getDubUnavailable(sourceQuery.error);
 
   return (
     <div className="kuro-container kuro-page kuro-detail-page" style={{ maxWidth: 1400 }}>
@@ -260,13 +269,21 @@ export default function AnimeDetailPage() {
               ) : sourceQuery.isError || !sourceQuery.data?.length ? (
                 <div className="kuro-player-error">
                   <AlertCircle size={32} />
-                  <span>Could not load video source.</span>
+                  {dubUnavailable ? (
+                    <DubUnavailableNotice
+                      availableAudio={dubUnavailable.availableAudio}
+                      onWatchSub={() => setAudioModePersisted('sub')}
+                    />
+                  ) : (
+                    <span>Could not load video source.</span>
+                  )}
                   <button className="kuro-button" onClick={() => void sourceQuery.refetch()}>Retry</button>
                 </div>
               ) : (
                 <VideoPlayer
                   source={currentSource}
-                  onSourceExpired={() => void sourceQuery.refetch()}
+                  onSourceExpired={handleSourceExpired}
+                  onError={handlePlayerError}
                   onEnded={() => {
                     if (selectedEpisode < totalEpisodes) handleEpisodeSelect(selectedEpisode + 1);
                   }}
@@ -279,7 +296,7 @@ export default function AnimeDetailPage() {
               selectedEpisode={selectedEpisode}
               totalEpisodes={totalEpisodes}
               audioMode={audioMode}
-              toggleAudioMode={toggleAudioMode}
+              onAudioModeChange={setAudioModePersisted}
               handleEpisodeSelect={handleEpisodeSelect}
             />
           </section>
@@ -374,7 +391,10 @@ export default function AnimeDetailPage() {
             </div>
 
             {/* Episodes Tab */}
-            {activeTab === 'episodes' && (
+            {activeTab === 'episodes' && totalEpisodes === 0 && (
+              <p className="kuro-page-note">No episodes listed for this title yet.</p>
+            )}
+            {activeTab === 'episodes' && totalEpisodes > 0 && (
               <EpisodeGrid
                 totalEpisodes={totalEpisodes}
                 selectedEpisode={selectedEpisode}
@@ -480,13 +500,21 @@ export default function AnimeDetailPage() {
                     ) : sourceQuery.isError || !sourceQuery.data?.length ? (
                       <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--kuro-muted)', flexDirection: 'column', gap: 12 }}>
                         <AlertCircle size={32} />
-                        <span>Could not load video source.</span>
+                        {dubUnavailable ? (
+                          <DubUnavailableNotice
+                            availableAudio={dubUnavailable.availableAudio}
+                            onWatchSub={() => setAudioModePersisted('sub')}
+                          />
+                        ) : (
+                          <span>Could not load video source.</span>
+                        )}
                         <button className="kuro-button" onClick={() => void sourceQuery.refetch()}>Retry</button>
                       </div>
                     ) : (
                       <VideoPlayer
                         source={currentSource}
-                        onSourceExpired={() => void sourceQuery.refetch()}
+                        onSourceExpired={handleSourceExpired}
+                        onError={handlePlayerError}
                         onEnded={() => {
                           if (selectedEpisode < totalEpisodes) handleEpisodeSelect(selectedEpisode + 1);
                         }}
@@ -518,13 +546,7 @@ export default function AnimeDetailPage() {
 
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <span style={{ fontSize: 12, color: 'var(--kuro-muted)' }}>Audio:</span>
-                    <button
-                      onClick={toggleAudioMode}
-                      className="kuro-button kuro-button-primary"
-                      style={{ minHeight: 32, padding: '0 16px' }}
-                    >
-                      {audioMode.toUpperCase()}
-                    </button>
+                    <AudioModeToggle audioMode={audioMode} onSelect={setAudioModePersisted} />
                     <span style={{ fontSize: 12, color: 'var(--kuro-muted)', marginLeft: 12 }}>Server:</span>
                     <button className="kuro-button kuro-button-primary" style={{ minHeight: 32, padding: '0 16px' }}>
                       HD-1
@@ -592,13 +614,6 @@ export default function AnimeDetailPage() {
                 <div style={{ padding: 16, borderBottom: '1px solid var(--kuro-border)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <h3 style={{ margin: 0, fontSize: 16 }}>Episodes</h3>
-                    <button
-                      className="kuro-small-button"
-                      style={{ width: 'auto', flex: 'none' }}
-                      onClick={toggleAudioMode}
-                    >
-                      {audioMode === 'sub' ? 'Sub | Dub' : 'Sub | Dub'}
-                    </button>
                   </div>
                   <div style={{ position: 'relative' }}>
                     <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--kuro-muted)' }} />
@@ -614,6 +629,9 @@ export default function AnimeDetailPage() {
                 </div>
 
                 <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
+                  {totalEpisodes === 0 && (
+                    <p style={{ padding: '0 16px', color: 'var(--kuro-muted)' }}>No episodes listed for this title yet.</p>
+                  )}
                   {filteredEpisodes.map((ep) => (
                     <button
                       key={ep}
