@@ -66,6 +66,7 @@ const MEDIA_FRAGMENT = gql`
     startDate { year month day }
     endDate { year month day }
     studios { nodes { name } }
+    nextAiringEpisode { airingAt timeUntilAiring episode }
     trailer { id site thumbnail }
   }
 `;

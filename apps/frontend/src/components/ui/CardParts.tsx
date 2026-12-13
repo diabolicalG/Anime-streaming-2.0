@@ -1,4 +1,8 @@
+import { useEffect, useState } from 'react';
 import { cn } from '../../utils/cn';
+
+export const CARD_IMAGE_PLACEHOLDER =
+  'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%22300%22 viewBox=%220 0 200 300%22%3E%3Crect width=%22200%22 height=%22300%22 fill=%22%23171a22%22/%3E%3C/svg%3E';
 
 interface CardArtProps {
   src?: string;
@@ -21,19 +25,29 @@ export function CardArt({
   score,
   className,
 }: CardArtProps) {
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [src]);
+
   return (
     <div className={cn('kuro-card-art', className)}>
       {children ?? (
         <img
-          src={src}
+          src={!src || imageFailed ? CARD_IMAGE_PLACEHOLDER : src}
           alt={alt}
           loading={loading}
-          onError={onError}
+          onError={(event) => {
+            setImageFailed(true);
+            onError?.();
+            event.currentTarget.onerror = null;
+          }}
         />
       )}
       <div className="kuro-card-scrim" />
-      {badge && <span className="kuro-card-badge">{badge}</span>}
-      {score && <span className="kuro-card-score">{score}</span>}
+      {badge}
+      {score}
     </div>
   );
 }

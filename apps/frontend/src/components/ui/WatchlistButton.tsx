@@ -1,40 +1,34 @@
+import { useNavigate } from 'react-router-dom';
 import { Bookmark, BookmarkCheck } from 'lucide-react';
-import { api } from '../../services/api';
+import { useWatchlistToggle } from '../../hooks/useWatchlist';
 
 interface WatchlistButtonProps {
   animeId: number;
-  saveState: 'idle' | 'saving' | 'saved' | 'error';
-  setSaveState: (state: 'idle' | 'saving' | 'saved' | 'error') => void;
-  isAuthenticated: boolean;
+  className?: string;
 }
 
-export function WatchlistButton({
-  animeId,
-  saveState,
-  setSaveState,
-  isAuthenticated,
-}: WatchlistButtonProps) {
-  const saveToList = async () => {
-    if (!animeId || !Number.isFinite(animeId)) return;
-    if (!isAuthenticated) return;
-    setSaveState('saving');
-    try {
-      await api.post('/api/user/watchlist', { animeId, status: 'PLANNING' });
-      setSaveState('saved');
-    } catch {
-      setSaveState('error');
+export function WatchlistButton({ animeId, className }: WatchlistButtonProps) {
+  const navigate = useNavigate();
+  const { saved, isLoading, failed, toggle, isAuthenticated } = useWatchlistToggle(animeId);
+
+  const handleClick = async () => {
+    if (!isAuthenticated) {
+      navigate(`/login?from=${encodeURIComponent(`/anime/${animeId}`)}`);
+      return;
     }
+    await toggle();
   };
 
   return (
     <button
-      className="kuro-button kuro-button-primary"
-      onClick={() => void saveToList()}
-      disabled={saveState === 'saving' || saveState === 'saved'}
-      style={{ width: '100%', minHeight: 52 }}
+      type="button"
+      className={className ?? 'kuro-button kuro-button-primary'}
+      onClick={() => void handleClick()}
+      disabled={isAuthenticated && isLoading}
+      aria-pressed={saved}
     >
-      {saveState === 'saved' ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
-      {saveState === 'saved' ? 'In My List' : 'Add to List'}
+      {saved ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
+      {failed ? 'Retry — Add to List' : saved ? 'In My List' : 'Add to List'}
     </button>
   );
 }

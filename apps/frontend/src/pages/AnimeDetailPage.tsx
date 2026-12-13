@@ -7,7 +7,6 @@ import {
   ChevronRight,
   AlertCircle,
   Loader2,
-  ChevronDown,
   X,
   Search,
 } from 'lucide-react';
@@ -85,7 +84,6 @@ export default function AnimeDetailPage() {
   );
 
   const [selectedEpisode, setSelectedEpisode] = useState<number>(1);
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [epSearch, setEpSearch] = useState('');
   const [audioMode, setAudioMode] = useState<'sub' | 'dub'>(
     userPrefs?.audioPreference === 'dub' ? 'dub' : 'sub'
@@ -298,12 +296,7 @@ export default function AnimeDetailPage() {
 
           {/* Primary Actions Full-Width */}
           <div className="kuro-detail-actions">
-            <WatchlistButton
-              animeId={id}
-              saveState={saveState}
-              setSaveState={setSaveState}
-              isAuthenticated={isAuthenticated}
-            />
+            <WatchlistButton animeId={id} />
             <button
               className="kuro-button kuro-button-primary"
               onClick={() => handleEpisodeSelect(selectedEpisode)}
@@ -332,7 +325,11 @@ export default function AnimeDetailPage() {
 
           {/* Next Episode Countdown */}
           {nextAiring && (
-            <CountdownTimer timeUntilAiring={nextAiring.timeUntilAiring} label="Next Episode" />
+            <CountdownTimer
+              airingAt={nextAiring.airingAt}
+              timeUntilAiring={nextAiring.timeUntilAiring}
+              label={`Next Episode ${nextAiring.episode}`}
+            />
           )}
 
           {/* Details Key-Value Block */}
@@ -378,75 +375,29 @@ export default function AnimeDetailPage() {
 
             {/* Episodes Tab */}
             {activeTab === 'episodes' && (
-              <div className="kuro-episodes-tab">
-                {/* Subtitle/Audio Selectors */}
-                <div className="kuro-episode-selectors">
-                  <button
-                    type="button"
-                    className="kuro-episode-selector"
-                    onClick={() => setSubsSheetOpen(true)}
-                    aria-expanded={subsSheetOpen}
-                  >
-                    <span>Subs</span>
-                    <span>{currentSubtitle?.label || 'Off'}</span>
-                    <ChevronDown size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="kuro-episode-selector"
-                    onClick={() => setAudioSheetOpen(true)}
-                    aria-expanded={audioSheetOpen}
-                  >
-                    <span>Audio</span>
-                    <span>{audioMode.toUpperCase()}</span>
-                    <ChevronDown size={14} />
-                  </button>
-                </div>
-
-                {/* Chunk Selector + Find */}
-                <div className="kuro-episode-controls">
-                  {chunks.length > 1 && (
-                    <select
-                      value={chunkIndex}
-                      onChange={(e) => setChunkIndex(Number(e.target.value))}
-                      className="kuro-chunk-select"
-                    >
-                      {chunks.map((c, i) => (
-                        <option key={i} value={i}>
-                          {String(c.start).padStart(3, '0')}-{String(c.end).padStart(3, '0')}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <input
-                    type="number"
-                    placeholder="Find"
-                    value={epSearch}
-                    onChange={(e) => setEpSearch((e.target as HTMLInputElement).value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleEpisodeSelect(Number((e.target as HTMLInputElement).value))}
-                    className="kuro-ep-find"
-                  />
-                </div>
-
-                {/* Episode Grid */}
-                <EpisodeGrid
-                  items={[anime]}
-                  selectedEpisode={selectedEpisode}
-                  handleEpisodeSelect={handleEpisodeSelect}
-                  chunks={chunks}
-                  chunkIndex={chunkIndex}
-                  setChunkIndex={setChunkIndex}
-                  epSearch={epSearch}
-                  setEpSearch={setEpSearch}
-                />
-              </div>
+              <EpisodeGrid
+                totalEpisodes={totalEpisodes}
+                selectedEpisode={selectedEpisode}
+                handleEpisodeSelect={handleEpisodeSelect}
+                chunks={chunks}
+                chunkIndex={chunkIndex}
+                setChunkIndex={setChunkIndex}
+                epSearch={epSearch}
+                setEpSearch={setEpSearch}
+                currentSubtitleLabel={currentSubtitle?.label || null}
+                audioMode={audioMode}
+                onOpenSubtitles={() => setSubsSheetOpen(true)}
+                onOpenAudio={() => setAudioSheetOpen(true)}
+                subtitlesOpen={subsSheetOpen}
+                audioOpen={audioSheetOpen}
+              />
             )}
 
             {/* Related Tab */}
             {activeTab === 'related' && (
               <div className="kuro-related-tab">
-                <RelatedRail items={anime.relations?.edges?.map(e => e.node).filter(Boolean) as AniListMedia[] || []} eyebrow="FRANCHISE" />
-                <RelatedRail items={recommendations} eyebrow="RECOMMENDED" />
+                <RelatedRail title="Related" items={anime.relations?.edges?.map(e => e.node).filter(Boolean) as AniListMedia[] || []} eyebrow="FRANCHISE" />
+                <RelatedRail title="Recommendations" items={recommendations} eyebrow="MORE LIKE THIS" />
               </div>
             )}
           </section>
@@ -610,12 +561,7 @@ export default function AnimeDetailPage() {
                     {anime.description?.replace(/<[^>]*>/g, '') || 'No description available.'}
                   </p>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <WatchlistButton
-                      animeId={id}
-                      saveState={saveState}
-                      setSaveState={setSaveState}
-                      isAuthenticated={isAuthenticated}
-                    />
+                    <WatchlistButton animeId={id} />
                     <button className="kuro-button" onClick={() => window.scrollTo(0, 0)}>
                       <Play size={16} /> Watch from Start
                     </button>

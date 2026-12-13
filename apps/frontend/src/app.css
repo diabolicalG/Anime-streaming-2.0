@@ -2094,6 +2094,19 @@
     }
     .kuro-next-airing-ep { font-size: 13px; font-weight: 600; }
     .kuro-next-airing-time { font-size: 11px; color: var(--kuro-muted); }
+    .kuro-countdown {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border: 1px solid var(--kuro-border);
+      border-radius: 999px;
+      background: rgba(255,255,255,.04);
+      color: var(--kuro-text);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .kuro-countdown-now { color: #86efac; border-color: rgba(134,239,172,.35); }
 
     .kuro-detail-facts {
       padding: 14px;

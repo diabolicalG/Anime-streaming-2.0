@@ -43,7 +43,7 @@ const baseItem: MovieboxItem = {
   categoryId: null,
   deepLink: '',
   isPost: false,
-  streamUrl: '',
+  streamUrl: 'https://cdn.example/movie.mp4',
   isCollection: false,
   items: [],
 };

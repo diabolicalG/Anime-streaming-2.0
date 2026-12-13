@@ -1,32 +1,22 @@
-import { useState } from 'react';
 import { Play, Plus, BookmarkCheck } from 'lucide-react';
 import type { AniListMedia } from '../../types/streaming';
-import { api } from '../../services/api';
+import { useWatchlistToggle } from '../../hooks/useWatchlist';
 import {
   CardArt,
   CardBadge,
   CardScore,
 } from './CardParts';
+import { CountdownTimer } from './CountdownTimer';
 
 export function AnimeCard({ anime, compact = false, hero = false }: { anime: AniListMedia; compact?: boolean; hero?: boolean }) {
-  const [saved, setSaved] = useState(false);
-  const [revertTimer, setRevertTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearRevertTimer = () => {
-    if (revertTimer) {
-      clearTimeout(revertTimer);
-      setRevertTimer(null);
-    }
-  };
+  const { saved, isLoading, failed, toggle, isAuthenticated } = useWatchlistToggle(anime.id);
 
   const addToList = async () => {
-    clearRevertTimer();
-    setSaved(true);
-    try {
-      await api.post('/api/user/watchlist', { animeId: anime.id, status: 'PLANNING' });
-    } catch {
-      setRevertTimer(setTimeout(() => setSaved(false), 2000));
+    if (!isAuthenticated) {
+      window.location.assign(`/login?from=${encodeURIComponent(`/anime/${anime.id}`)}`);
+      return;
     }
+    await toggle();
   };
 
   const title = anime.title.english || anime.title.romaji || anime.title.userPreferred;
@@ -53,6 +43,13 @@ export function AnimeCard({ anime, compact = false, hero = false }: { anime: Ani
               <span>{anime.episodes ?? '—'} eps</span>
               {anime.season && anime.seasonYear && <span>•</span>}
               {anime.season && anime.seasonYear && <span>{anime.season} {anime.seasonYear}</span>}
+              {anime.nextAiringEpisode && (
+                <CountdownTimer
+                  airingAt={anime.nextAiringEpisode.airingAt}
+                  timeUntilAiring={anime.nextAiringEpisode.timeUntilAiring}
+                  label={`EP ${anime.nextAiringEpisode.episode}`}
+                />
+              )}
             </div>
             <h2>{title}</h2>
             <p className="kuro-card-body-hero-desc">{anime.description ? anime.description.replace(/<[^>]*>/g, '').slice(0, 200) : 'No description available.'}</p>
@@ -64,10 +61,11 @@ export function AnimeCard({ anime, compact = false, hero = false }: { anime: Ani
             type="button"
             className="kuro-small-button"
             onClick={() => void addToList()}
+            disabled={isAuthenticated && isLoading}
             aria-pressed={saved}
           >
             {saved ? <BookmarkCheck size={14} /> : <Plus size={14} />}
-            {saved ? 'In My List' : 'My List'}
+            {failed ? 'Retry' : saved ? 'In My List' : 'My List'}
           </button>
         </div>
       </article>
@@ -81,13 +79,19 @@ export function AnimeCard({ anime, compact = false, hero = false }: { anime: Ani
           src={anime.coverImage?.large || anime.coverImage?.medium}
           alt={title}
           loading="lazy"
-          onError={() => {}}
           badge={<CardBadge>{anime.format}</CardBadge>}
           score={scoreBadge ? <CardScore>{scoreBadge}</CardScore> : null}
         />
         <div className="kuro-card-body">
           <h3>{title}</h3>
           <p>{anime.episodes ?? '—'} episodes · {anime.status.replace(/_/g, ' ')}</p>
+          {anime.nextAiringEpisode && (
+            <CountdownTimer
+              airingAt={anime.nextAiringEpisode.airingAt}
+              timeUntilAiring={anime.nextAiringEpisode.timeUntilAiring}
+              label={`EP ${anime.nextAiringEpisode.episode}`}
+            />
+          )}
         </div>
       </a>
       {!compact && (
@@ -97,10 +101,11 @@ export function AnimeCard({ anime, compact = false, hero = false }: { anime: Ani
             type="button"
             className="kuro-small-button"
             onClick={() => void addToList()}
+            disabled={isAuthenticated && isLoading}
             aria-pressed={saved}
           >
             {saved ? <BookmarkCheck size={14} /> : <Plus size={14} />}
-            {saved ? 'In My List' : 'My List'}
+            {failed ? 'Retry' : saved ? 'In My List' : 'My List'}
           </button>
         </div>
       )}

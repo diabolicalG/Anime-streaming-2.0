@@ -3,7 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
-import { PageSkeleton } from '../components/ui/PageSkeleton';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
 import { PageEmpty } from '../components/ui/PageEmpty';
 import { PageError } from '../components/ui/PageError';
 
@@ -34,7 +34,8 @@ export default function SeasonalPage() {
   const items = query.data?.pages.flatMap((page) => page.media) ?? [];
   const currentYear = new Date().getFullYear();
   const years = Array.from({ length: 10 }, (_, i) => currentYear - i);
-  const decadeChips = Array.from({ length: 10 }, (_, i) => currentYear - i);
+  const currentDecade = Math.floor(currentYear / 10) * 10;
+  const decadeChips = Array.from({ length: 4 }, (_, i) => currentDecade - i * 10);
 
   return (
     <div className="kuro-container kuro-page">
@@ -88,7 +89,7 @@ export default function SeasonalPage() {
 
         <section className="kuro-section">
         {query.isLoading ? (
-          <PageSkeleton count={12} />
+          <CardGridSkeleton count={12} />
         ) : (
           <>
             {query.isError && (
@@ -99,7 +100,7 @@ export default function SeasonalPage() {
             )}
             {!query.isLoading && items.length === 0 && (
               <PageEmpty
-                message="No titles for {season} {year}."
+                message={`No titles for ${season} ${year}.`}
                 retry={() => query.refetch()}
               />
             )}

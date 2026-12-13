@@ -72,6 +72,17 @@ export default function HomePage() {
 
   // Derived data
   const allMedia = seasonal.data?.media ?? [];
+  const catalogById = useMemo(() => {
+    const byId = new Map<number, AniListMedia>();
+    for (const media of [
+      ...(seasonal.data?.media ?? []),
+      ...(upcoming.data?.media ?? []),
+      ...(justCompleted.data?.media ?? []),
+    ]) {
+      if (!byId.has(media.id)) byId.set(media.id, media);
+    }
+    return byId;
+  }, [seasonal.data, upcoming.data, justCompleted.data]);
   const eligible = useMemo(() => eligibleMedia(allMedia), [allMedia]);
 
   // Hero scroll-snap state
@@ -269,13 +280,19 @@ export default function HomePage() {
             <div className="kuro-card-grid">
               {(history.data ?? [])
                 .slice(0, 6)
-                .map((item) => (
-                  <ContinueWatchingCard
-                    key={item.animeId + '-' + item.episode}
-                    item={item}
-                    href={'/watch/' + item.animeId + '/' + item.episode}
-                  />
-                ))}
+                .map((item) => {
+                  const media = catalogById.get(item.animeId);
+                  return (
+                    <ContinueWatchingCard
+                      key={item.animeId + '-' + item.episode}
+                      item={item}
+                      href={'/watch/' + item.animeId + '/' + item.episode}
+                      title={media?.title.english || media?.title.romaji || media?.title.userPreferred}
+                      cover={media?.coverImage?.large || media?.coverImage?.medium || null}
+                      duration={media?.duration ?? null}
+                    />
+                  );
+                })}
             </div>
           )}
         </section>

@@ -5,7 +5,7 @@ import { SlidersHorizontal, X } from 'lucide-react';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia, MediaStatus, MediaFormat } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
-import { PageSkeleton } from '../components/ui/PageSkeleton';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
 import { PageEmpty } from '../components/ui/PageEmpty';
 import { PageError } from '../components/ui/PageError';
 
@@ -37,26 +37,32 @@ function parseFilters(params: URLSearchParams) {
 export default function BrowsePage() {
   const [params, setParams] = useSearchParams();
   const [collapsed, setCollapsed] = useState(false);
-  const initialFilters = parseFilters(params);
 
-  const [filters, setFilters] = useState<{
-    genre: string;
-    status: string;
-    format: string;
-    season: string;
-    year: string;
-  }>(initialFilters);
+  // The URL is the source of truth for filters. Deriving directly from params
+  // makes shared links, refresh, Browser Back/Forward, and reset agree.
+  const filters = parseFilters(params);
+  const urlYear = filters.year;
+  const [yearInput, setYearInput] = useState(urlYear);
 
-  // Sync filters to URL whenever they change
   useEffect(() => {
+    setYearInput(urlYear);
+  }, [urlYear]);
+
+  const updateFilter = (key: keyof typeof EMPTY_FILTERS, value: string) => {
     const next = new URLSearchParams(params);
-    if (filters.genre) next.set('genre', filters.genre); else next.delete('genre');
-    if (filters.status) next.set('status', filters.status); else next.delete('status');
-    if (filters.format) next.set('format', filters.format); else next.delete('format');
-    if (filters.season) next.set('season', filters.season); else next.delete('season');
-    if (filters.year) next.set('year', filters.year); else next.delete('year');
+    if (value) next.set(key, value);
+    else next.delete(key);
     setParams(next, { replace: true });
-  }, [filters, params, setParams]);
+  };
+
+  useEffect(() => {
+    const trimmed = yearInput.trim();
+    if (trimmed === urlYear) return;
+    if (trimmed !== '' && !/^\d{4}$/.test(trimmed)) return;
+
+    const timer = window.setTimeout(() => updateFilter('year', trimmed), 350);
+    return () => window.clearTimeout(timer);
+  }, [yearInput, urlYear]);
 
   const query = useInfiniteQuery({
     queryKey: ['kuro-browse', filters],
@@ -66,7 +72,7 @@ export default function BrowsePage() {
         status: filters.status || undefined,
         format: filters.format || undefined,
         season: filters.season || undefined,
-        seasonYear: filters.year ? Number(filters.year) : undefined,
+        seasonYear: /^\d{4}$/.test(filters.year) ? Number(filters.year) : undefined,
         page: pageParam,
         perPage: 24,
       }),
@@ -78,13 +84,11 @@ export default function BrowsePage() {
 
   const items = query.data?.pages.flatMap((page) => page.media) ?? [];
 
-  const removeFilter = (key: string) => {
-    setFilters((prev) => ({ ...prev, [key]: '' }));
-  };
-
   const reset = () => {
-    setFilters(EMPTY_FILTERS);
-    setParams(new URLSearchParams(), { replace: true });
+    const next = new URLSearchParams(params);
+    Object.keys(EMPTY_FILTERS).forEach((key) => next.delete(key));
+    setYearInput('');
+    setParams(next, { replace: true });
   };
 
   const activeFilters = [
@@ -137,7 +141,7 @@ export default function BrowsePage() {
                 className="kuro-field-input"
                 aria-label="Genre"
                 value={filters.genre}
-                onChange={(e) => setFilters({ ...filters, genre: e.target.value })}
+                onChange={(e) => updateFilter('genre', e.target.value)}
               >
                 <option value="">All genres</option>
                 {GENRES.map((genre) => (
@@ -148,18 +152,18 @@ export default function BrowsePage() {
                 className="kuro-field-input"
                 aria-label="Status"
                 value={filters.status}
-                onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+                onChange={(e) => updateFilter('status', e.target.value)}
               >
                 <option value="">Status</option>
                 {STATUS_OPTIONS.map((status) => (
-                  <option key={status}>{status.replace(/_/g, ' ')}</option>
+                  <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>
                 ))}
               </select>
               <select
                 className="kuro-field-input"
                 aria-label="Format"
                 value={filters.format}
-                onChange={(e) => setFilters({ ...filters, format: e.target.value })}
+                onChange={(e) => updateFilter('format', e.target.value)}
               >
                 <option value="">Format</option>
                 {FORMAT_OPTIONS.map((format) => (
@@ -170,7 +174,7 @@ export default function BrowsePage() {
                 className="kuro-field-input"
                 aria-label="Season"
                 value={filters.season}
-                onChange={(e) => setFilters({ ...filters, season: e.target.value })}
+                onChange={(e) => updateFilter('season', e.target.value)}
               >
                 <option value="">Season</option>
                 {['WINTER', 'SPRING', 'SUMMER', 'FALL'].map((season) => (
@@ -182,8 +186,9 @@ export default function BrowsePage() {
                 aria-label="Year"
                 inputMode="numeric"
                 placeholder="Year"
-                value={filters.year}
-                onChange={(e) => setFilters({ ...filters, year: e.target.value })}
+                value={yearInput}
+                maxLength={4}
+                onChange={(e) => setYearInput(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
               />
             </div>
           )}
@@ -197,7 +202,7 @@ export default function BrowsePage() {
                 key={f.key}
                 type="button"
                 className="kuro-chip is-active"
-                onClick={() => removeFilter(f.key)}
+                onClick={() => updateFilter(f.key as keyof typeof EMPTY_FILTERS, '')}
               >
                 {f.label}: {f.value}
                 <X size={10} className="ml-1" />
@@ -212,7 +217,7 @@ export default function BrowsePage() {
 
       <section className="kuro-section">
         {query.isLoading ? (
-          <PageSkeleton count={12} />
+          <CardGridSkeleton count={12} />
         ) : (
           <>
             {query.isError && (

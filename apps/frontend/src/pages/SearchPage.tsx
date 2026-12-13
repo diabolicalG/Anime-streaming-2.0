@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search as SearchIcon } from 'lucide-react';
 import { anilistApi } from '../services/anilist';
 import type { AniListMedia } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
+import { CARD_IMAGE_PLACEHOLDER } from '../components/ui/CardParts';
 
-const SUGGESTION_DEBOUNCE = 250;
 const MAX_SUGGESTIONS = 8;
 
 export default function SearchPage() {
@@ -15,13 +15,10 @@ export default function SearchPage() {
   const urlQuery = params.get('q') ?? '';
   const [input, setInput] = useState(urlQuery);
 
-  const [suggestions, setSuggestions] = useState<AniListMedia[]>([]);
-  const [suggestLoading, setSuggestLoading] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const requestCounterRef = useRef(0);
 
   useEffect(() => {
     setInput(urlQuery);
@@ -39,43 +36,9 @@ export default function SearchPage() {
     return () => window.clearTimeout(timer);
   }, [input, params, setParams, urlQuery]);
 
-  // Autocomplete suggestions
   useEffect(() => {
-    const trimmed = input.trim();
-    if (trimmed.length === 0) {
-      setSuggestions([]);
-      setSuggestLoading(false);
-      setSuggestOpen(false);
-      setHighlighted(-1);
-      return;
-    }
-
-    setSuggestOpen(true);
     setHighlighted(-1);
-    const requestId = ++requestCounterRef.current;
-    setSuggestLoading(true);
-
-    const timer = window.setTimeout(async () => {
-      if (requestId !== requestCounterRef.current) return;
-      try {
-        const result = await anilistApi.search({
-          search: trimmed,
-          page: 1,
-          perPage: MAX_SUGGESTIONS,
-        });
-        if (requestId !== requestCounterRef.current) return;
-        setSuggestions(result.media.slice(0, MAX_SUGGESTIONS));
-        setSuggestLoading(false);
-        setSuggestOpen(true);
-      } catch {
-        if (requestId !== requestCounterRef.current) return;
-        setSuggestions([]);
-        setSuggestLoading(false);
-        setSuggestOpen(false);
-      }
-    }, SUGGESTION_DEBOUNCE);
-
-    return () => window.clearTimeout(timer);
+    setSuggestOpen(input.trim().length > 0);
   }, [input]);
 
   // Close suggestions on outside click
@@ -92,7 +55,6 @@ export default function SearchPage() {
   const handleSelect = useCallback(
     (anime: AniListMedia) => {
       setSuggestOpen(false);
-      setSuggestions([]);
       navigate('/anime/' + anime.id);
     },
     [navigate],
@@ -117,6 +79,32 @@ export default function SearchPage() {
 
   const items = search.data?.pages.flatMap((page) => page.media) ?? [];
 
+  // Reuse the main search result instead of issuing a second autocomplete request.
+  const suggestions = useMemo(
+    () => (query === input.trim() ? items.slice(0, MAX_SUGGESTIONS) : []),
+    [items, query, input],
+  );
+  const suggestLoading =
+    input.trim().length >= 2 && (query !== input.trim() || search.isFetching);
+
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!suggestOpen) return;
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setHighlighted((current) => Math.min(current + 1, suggestions.length - 1));
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setHighlighted((current) => Math.max(current - 1, -1));
+    } else if (event.key === 'Enter' && highlighted >= 0 && suggestions[highlighted]) {
+      event.preventDefault();
+      handleSelect(suggestions[highlighted]);
+    } else if (event.key === 'Escape') {
+      setSuggestOpen(false);
+      setHighlighted(-1);
+    }
+  };
+
   return (
     <div className="netflix-search-page">
       <div className="netflix-search-hero">
@@ -130,12 +118,20 @@ export default function SearchPage() {
             placeholder="Titles, people, genres"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onFocus={() => setSuggestOpen(input.trim().length > 0)}
+            onKeyDown={handleInputKeyDown}
+            role="combobox"
+            aria-expanded={suggestOpen}
+            aria-controls="search-suggestions"
+            aria-activedescendant={
+              suggestOpen && highlighted >= 0 ? `search-suggestion-${suggestions[highlighted]?.id}` : undefined
+            }
             autoFocus
             autoComplete="off"
             spellCheck={false}
           />
           {suggestOpen && (
-            <div className="netflix-search-suggestions">
+            <div id="search-suggestions" className="netflix-search-suggestions" role="listbox" aria-label="Search suggestions">
               {suggestLoading ? (
                 <div className="netflix-search-suggestion netflix-search-suggestion-loading">
                   Searching…
@@ -148,17 +144,25 @@ export default function SearchPage() {
                 suggestions.map((anime, index) => (
                   <button
                     key={anime.id}
+                    id={`search-suggestion-${anime.id}`}
                     type="button"
+                    role="option"
+                    aria-selected={index === highlighted}
                     className={`netflix-search-suggestion${
                       index === highlighted ? ' is-highlighted' : ''
                     }`}
+                    onMouseEnter={() => setHighlighted(index)}
                     onClick={() => handleSelect(anime)}
                   >
                     <img
-                      src={anime.coverImage?.medium || anime.coverImage?.large || ''}
+                      src={anime.coverImage?.medium || anime.coverImage?.large || CARD_IMAGE_PLACEHOLDER}
                       alt=""
                       className="netflix-search-suggestion-thumb"
                       loading="lazy"
+                      onError={(event) => {
+                        event.currentTarget.src = CARD_IMAGE_PLACEHOLDER;
+                        event.currentTarget.onerror = null;
+                      }}
                     />
                     <div className="netflix-search-suggestion-body">
                       <div className="netflix-search-suggestion-title">{title(anime)}</div>

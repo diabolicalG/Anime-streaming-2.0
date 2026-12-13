@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Expand, SkipBack, SkipForward, Lock } from 'lucide-react';
+import { useHls } from '../player/useHls';
 
 interface MovieBoxPlayerProps {
   streamUrl: string | null;
@@ -23,6 +24,7 @@ export function MovieBoxPlayer({
   initialTime = 0,
 }: MovieBoxPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -31,10 +33,27 @@ export function MovieBoxPlayer({
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [savedVolume, setSavedVolume] = useState(0.8);
+  const [currentTime, setCurrentTimeState] = useState(0);
+  const [duration, setDurationState] = useState(0);
 
-  const el = videoRef.current;
-  const duration = el?.duration || 0;
-  const currentTime = el?.currentTime || 0;
+  const isHls = Boolean(streamUrl && /\.m3u8(?:[?#]|$)/i.test(streamUrl));
+  const { error: hlsError } = useHls(videoEl, streamUrl && isHls ? streamUrl : null);
+
+  const callbacksRef = useRef({ onReady, onError, onEnded, initialTime });
+  callbacksRef.current = { onReady, onError, onEnded, initialTime };
+
+  const setVideoRef = useCallback(
+    (node: HTMLVideoElement | null) => {
+      videoRef.current = node;
+      setVideoEl(node);
+      if (!node) {
+        setCurrentTimeState(0);
+        setDurationState(0);
+      }
+    },
+    [],
+  );
+
   const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
   const controlsHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -68,12 +87,14 @@ export function MovieBoxPlayer({
     const v = videoRef.current;
     if (!v || !v.duration) return;
     v.currentTime = Math.max(0, Math.min(v.duration, fraction * v.duration));
+    setCurrentTimeState(v.currentTime);
   }, []);
 
   const seekBy = useCallback((delta: number) => {
     const v = videoRef.current;
     if (!v) return;
     v.currentTime = Math.max(0, Math.min(v.duration || Infinity, v.currentTime + delta));
+    setCurrentTimeState(v.currentTime);
   }, []);
 
   const toggleFullscreen = useCallback(() => {
@@ -109,37 +130,46 @@ export function MovieBoxPlayer({
   }, []);
 
   useEffect(() => {
-    const v = videoRef.current;
+    const v = videoEl;
     if (!v) return;
 
     const handleLoadedMetadata = () => {
-      if (initialTime > 0) {
-        try { v.currentTime = Math.min(initialTime, v.duration || initialTime); } catch { /* ignore */ }
+      setDurationState(Number.isFinite(v.duration) ? v.duration : 0);
+      const { initialTime: startTime } = callbacksRef.current;
+      if (startTime > 0) {
+        try { v.currentTime = Math.min(startTime, v.duration || startTime); } catch { /* ignore */ }
       }
     };
 
     const handlePlay = () => {
       setIsPlaying(true);
-      onReady?.(v);
+      callbacksRef.current.onReady?.(v);
     };
     const handlePause = () => setIsPlaying(false);
     const handleEnded = () => {
       setIsPlaying(false);
-      onEnded?.();
+      callbacksRef.current.onEnded?.();
     };
     const handleError = () => {
       const err = v.error;
-      onError?.(new Error(err?.message || `MediaError code ${err?.code ?? 'unknown'}`));
+      callbacksRef.current.onError?.(new Error(err?.message || `MediaError code ${err?.code ?? 'unknown'}`));
     };
     const handleWaiting = () => setIsBuffering(true);
     const handlePlaying = () => setIsBuffering(false);
     const handleSeeking = () => setIsBuffering(true);
-    const handleSeeked = () => setIsBuffering(false);
+    const handleSeeked = () => {
+      setIsBuffering(false);
+      setCurrentTimeState(v.currentTime || 0);
+    };
     const handleCanPlay = () => setIsBuffering(false);
     const handleLoadStart = () => setIsBuffering(true);
     const handleVolumeChange = () => setIsMuted(v.muted);
+    const handleTimeUpdate = () => setCurrentTimeState(v.currentTime || 0);
+    const handleDurationChange = () => setDurationState(Number.isFinite(v.duration) ? v.duration : 0);
 
     v.addEventListener('loadedmetadata', handleLoadedMetadata);
+    v.addEventListener('durationchange', handleDurationChange);
+    v.addEventListener('timeupdate', handleTimeUpdate);
     v.addEventListener('play', handlePlay);
     v.addEventListener('playing', handlePlaying);
     v.addEventListener('pause', handlePause);
@@ -155,6 +185,8 @@ export function MovieBoxPlayer({
 
     return () => {
       v.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      v.removeEventListener('durationchange', handleDurationChange);
+      v.removeEventListener('timeupdate', handleTimeUpdate);
       v.removeEventListener('play', handlePlay);
       v.removeEventListener('playing', handlePlaying);
       v.removeEventListener('pause', handlePause);
@@ -168,14 +200,18 @@ export function MovieBoxPlayer({
       v.removeEventListener('loadstart', handleLoadStart);
       v.removeEventListener('volumechange', handleVolumeChange);
     };
-  }, [videoRef.current, initialTime, onReady, onError, onEnded]);
+  }, [videoEl]);
 
   useEffect(() => {
-    const v = videoRef.current;
+    if (hlsError) callbacksRef.current.onError?.(hlsError);
+  }, [hlsError]);
+
+  useEffect(() => {
+    const v = videoEl;
     if (!v) return;
     v.muted = isMuted;
     v.volume = isMuted ? 0 : savedVolume;
-  }, [isMuted, savedVolume]);
+  }, [videoEl, isMuted, savedVolume]);
 
   return (
     <div
@@ -196,7 +232,9 @@ export function MovieBoxPlayer({
       )}
 
       <video
-        ref={videoRef}
+        ref={setVideoRef}
+        src={streamUrl && !isHls ? streamUrl : undefined}
+        poster={cover || undefined}
         className="w-full h-full block"
         playsInline
         crossOrigin="anonymous"
@@ -212,17 +250,16 @@ export function MovieBoxPlayer({
         </div>
       )}
 
-      {!isPlaying && !isBuffering && (
+      {!isPlaying && !isBuffering && streamUrl && (
         <button
           type="button"
           data-testid="central-play-button"
-          disabled={!streamUrl}
           onClick={(e) => {
             e.stopPropagation();
             void togglePlay();
           }}
           aria-label="Play"
-          className={`absolute left-1/2 top-1/2 z-30 flex h-24 w-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-2xl transition-opacity flex-col gap-1 ${!streamUrl ? 'opacity-50 cursor-not-allowed' : ''}`}
+          className="absolute left-1/2 top-1/2 z-30 flex h-24 w-24 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-2xl transition-opacity flex-col gap-1"
         >
           <Play size={ICON_SIZE} fill="currentColor" />
           <span className="text-[10px] font-semibold">Play</span>
