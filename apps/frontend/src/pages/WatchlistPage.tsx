@@ -8,6 +8,8 @@ import type { AniListMedia } from '../types/streaming';
 interface WatchlistItem {
   animeId: number;
   status: string;
+  progress: number;
+  updatedAt: string | Date;
 }
 
 export default function WatchlistPage() {
@@ -47,8 +49,12 @@ export default function WatchlistPage() {
     );
 
   const remove = async (animeId: number) => {
-    await api.delete('/api/user/watchlist', { params: { animeId } });
-    await list.refetch();
+    try {
+      await api.delete('/api/user/watchlist', { params: { animeId } });
+      await list.refetch();
+    } catch {
+      // removal failed; leave list as-is
+    }
   };
 
   return (

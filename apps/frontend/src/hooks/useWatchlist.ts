@@ -6,6 +6,8 @@ import { useAuthStore } from '../store/useAuthStore';
 export interface WatchlistItem {
   animeId: number;
   status: string;
+  progress: number;
+  updatedAt: string | Date;
 }
 
 async function fetchWatchlist(): Promise<WatchlistItem[]> {
@@ -45,13 +47,13 @@ export function useWatchlistToggle(animeId: number) {
     const isSaved = previous.some((item) => item.animeId === animeId);
     const next = isSaved
       ? previous.filter((item) => item.animeId !== animeId)
-      : [...previous, { animeId, status: 'PLANNING' }];
+      : [...previous, { animeId, status: 'PLANNING', progress: 0, updatedAt: new Date() }];
 
     queryClient.setQueryData<WatchlistItem[]>(['watchlist'], next);
 
     try {
       if (isSaved) {
-        await api.delete('/api/user/watchlist', { params: { animeId } });
+        await api.delete(`/api/user/watchlist/${animeId}`);
       } else {
         await api.post('/api/user/watchlist', { animeId, status: 'PLANNING' });
       }

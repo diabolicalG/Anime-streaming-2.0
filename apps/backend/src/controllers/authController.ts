@@ -31,7 +31,7 @@ export const authController = {
     const passwordHash = await authService.hashPassword(password);
     const user = await prisma.user.create({
       data: { email, username, passwordHash },
-      select: { id: true, email: true, username: true, role: true },
+      select: { id: true, email: true, username: true, avatarUrl: true, role: true, createdAt: true, preferences: true },
     });
 
     const { accessToken, refreshToken } = await authService.createTokens(user.id, user.email, user.role);
@@ -60,7 +60,11 @@ export const authController = {
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    res.json({ success: true, data: { user: { id: user.id, email: user.email, username: user.username, role: user.role } } });
+    const fullUser = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, email: true, username: true, avatarUrl: true, role: true, createdAt: true, preferences: true },
+    });
+    res.json({ success: true, data: { user: fullUser } });
   },
 
   async logout(req: Request, res: Response) {

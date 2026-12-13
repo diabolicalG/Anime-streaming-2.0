@@ -30,10 +30,12 @@ function currentSeason(): 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL' {
 }
 
 type HistoryItem = {
+  id: string;
   animeId: number;
   episode: number;
   position: number;
   completed: boolean;
+  watchedAt?: string;
 };
 
 export default function HomePage() {

@@ -56,7 +56,6 @@ const AUTH_BYPASS_PATHS = [
   '/api/auth/register',
   '/api/auth/logout',
   '/api/auth/refresh',
-  '/api/auth/me',
 ];
 
 const shouldBypassRefresh = (url?: string) =>

@@ -16,7 +16,7 @@ import {
   ChevronDown,
   X,
 } from 'lucide-react';
-import { api, API_BASE_URL } from '../services/api';
+import { api } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useAnimeDetail } from '../hooks/useAnime';
 import { useEpisodeNavigation } from '../hooks/useEpisodeNavigation';
@@ -282,22 +282,15 @@ export default function WatchPage() {
   }, [isPlaying]);
 
   const sendBeaconSave = useCallback(
-    (completed: boolean) => {
+    async (completed: boolean) => {
       const t = currentTimeRef.current;
       const d = durationRef.current;
       if (!user || t <= 0 || d <= 0) return;
-      const body = JSON.stringify({
+      await api.post('/api/user/history', {
         animeId: animeIdNum,
         episode: epNum,
         position: t,
         completed,
-      });
-      void fetch(`${API_BASE_URL}/api/user/history`, {
-        method: 'POST',
-        keepalive: true,
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body,
       });
     },
     [user, animeIdNum, epNum]
@@ -487,6 +480,7 @@ export default function WatchPage() {
     setSavingList('saving');
     try {
       await api.post('/api/user/watchlist', { animeId: animeIdNum, status: 'PLANNING' });
+      queryClient.invalidateQueries({ queryKey: ['watchlist'] });
       setSavingList('saved');
     } catch {
       setSavingList('idle');

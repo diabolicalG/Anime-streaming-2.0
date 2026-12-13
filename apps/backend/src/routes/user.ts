@@ -114,33 +114,26 @@ router.post('/history', async (req, res) => {
   const input = historySchema.parse(req.body);
   const userId = req.user!.userId;
 
-  const existing = await prisma.watchHistory.findFirst({
+  const history = await prisma.watchHistory.upsert({
     where: {
+      userId_animeId_episodeNumber: {
+        userId,
+        animeId: input.animeId,
+        episodeNumber: input.episode,
+      },
+    },
+    create: {
       userId,
       animeId: input.animeId,
       episodeNumber: input.episode,
+      progress: Math.floor(input.position),
+      completed: input.completed,
     },
-    orderBy: { updatedAt: 'desc' },
+    update: {
+      progress: Math.floor(input.position),
+      completed: input.completed,
+    },
   });
-
-  const history = existing
-    ? await prisma.watchHistory.update({
-        where: { id: existing.id },
-        data: {
-          progress: Math.floor(input.position),
-          completed: input.completed,
-          watchedAt: new Date(),
-        },
-      })
-    : await prisma.watchHistory.create({
-        data: {
-          userId,
-          animeId: input.animeId,
-          episodeNumber: input.episode,
-          progress: Math.floor(input.position),
-          completed: input.completed,
-        },
-      });
 
   res.json({
     success: true,
@@ -166,10 +159,11 @@ router.get('/watchlist', async (req, res) => {
 router.post('/watchlist', async (req, res) => {
   const input = watchlistSchema.parse(req.body);
   const userId = req.user!.userId;
-  const existing = await prisma.watchlistItem.findFirst({ where: { userId, animeId: input.animeId } });
-  const item = existing
-    ? await prisma.watchlistItem.update({ where: { id: existing.id }, data: { status: input.status } })
-    : await prisma.watchlistItem.create({ data: { userId, animeId: input.animeId, status: input.status } });
+  const item = await prisma.watchlistItem.upsert({
+    where: { userId_animeId: { userId, animeId: input.animeId } },
+    create: { userId, animeId: input.animeId, status: input.status },
+    update: { status: input.status },
+  });
   res.json({ success: true, data: { animeId: item.animeId, status: item.status, progress: item.progress, updatedAt: item.updatedAt } });
 });
 

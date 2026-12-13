@@ -69,6 +69,7 @@ model WatchHistory {
 
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, animeId, episodeNumber])
   @@index([userId, animeId])
   @@index([userId, watchedAt])
 }

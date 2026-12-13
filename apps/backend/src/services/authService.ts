@@ -33,7 +33,12 @@ export const authService = {
   },
 
   async rotateRefreshToken(refreshToken: string) {
-    const payload = verifyRefreshToken(refreshToken);
+    let payload;
+    try {
+      payload = verifyRefreshToken(refreshToken);
+    } catch {
+      throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Invalid or expired refresh token');
+    }
     const stored = await prisma.refreshToken.findUnique({ where: { token: refreshToken } });
     
     if (!stored || stored.revoked || stored.expiresAt < new Date()) {

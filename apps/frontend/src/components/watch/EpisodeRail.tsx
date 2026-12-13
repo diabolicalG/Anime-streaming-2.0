@@ -40,7 +40,7 @@ export function EpisodeRail({
     queryFn: async () => {
       const response = await api.get<{
         success: boolean;
-        data: Array<{ episode: number; position: number; completed: boolean }>;
+        data: Array<{ id: string; episode: number; position: number; completed: boolean; watchedAt?: string }>;
       }>('/api/user/history', { params: { animeId: anilistIdNum } });
       return response.data.data;
     },

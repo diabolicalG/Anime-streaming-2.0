@@ -6,6 +6,7 @@ import { anilistApi } from '../services/anilist';
 import type { AniListMedia } from '../types/streaming';
 
 interface HistoryItem {
+  id: string;
   animeId: number;
   episode: number;
   position: number;
@@ -40,9 +41,13 @@ export default function HistoryPage() {
     }),
   }));
 
-  const remove = async (animeId: number, episode: number) => {
-    await api.delete('/api/user/history', { params: { animeId, episode } });
-    await list.refetch();
+  const remove = async (id: string) => {
+    try {
+      await api.delete(`/api/user/history/${id}`);
+      await list.refetch();
+    } catch {
+      // deletion failed; leave list as-is
+    }
   };
 
   return (
@@ -108,7 +113,7 @@ export default function HistoryPage() {
                 <button
                   type="button"
                   className="kuro-icon-button"
-                  onClick={() => void remove(item.animeId, item.episode)}
+                  onClick={() => void remove(item.id)}
                   aria-label="Remove from history"
                 >
                   <Trash2 size={16} />

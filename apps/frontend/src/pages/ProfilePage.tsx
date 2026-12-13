@@ -6,7 +6,7 @@ export default function ProfilePage() {
   const user = useAuthStore((state) => state.user);
   const history = useQuery({
     queryKey: ['history', 'profile'],
-    queryFn: async () => (await api.get('/api/user/history')).data.data as Array<{ position: number }>,
+    queryFn: async () => (await api.get('/api/user/history')).data.data as Array<{ position: number; id: string }>,
   });
   const watchTime = (history.data ?? []).reduce((sum, item) => sum + item.position, 0);
 
