@@ -26,7 +26,7 @@ fi
 # Start Kuhi API (port 8000)
 if ! curl -s --max-time 2 http://localhost:8000/health > /dev/null 2>&1; then
     cd /home/warren/Anime-streaming\ 2.0/apps/kuhi-api
-    nohup python3 -m uvicorn src.main:app --host 0.0.0.0 --port 8000 > /tmp/kuhi.log 2>&1 &
+    nohup ./.venv/bin/python3 -m uvicorn src.main:app --host 0.0.0.0 --port 8000 > /tmp/kuhi.log 2>&1 &
     echo "Kuhi API started on port 8000"
 else
     echo "Kuhi API already running on port 8000"
@@ -35,7 +35,7 @@ fi
 # Start Miruro API (port 8001)
 if ! curl -s --max-time 2 http://localhost:8001/ > /dev/null 2>&1; then
     cd /home/warren/Anime-streaming\ 2.0/Miruro\ API
-    nohup python3 -m uvicorn api:app --host 0.0.0.0 --port 8001 > /tmp/miruro.log 2>&1 &
+    nohup ./.venv/bin/python3 -m uvicorn api:app --host 0.0.0.0 --port 8001 > /tmp/miruro.log 2>&1 &
     echo "Miruro API started on port 8001"
 else
     echo "Miruro API already running on port 8001"
@@ -44,7 +44,7 @@ fi
 # Start MovieBox API (port 8002)
 if ! curl -s --max-time 2 http://localhost:8002/health > /dev/null 2>&1; then
     cd /home/warren/Anime-streaming\ 2.0/moviebox-mobile-api
-    nohup python3 -m uvicorn moviebox_api_server:app --host 0.0.0.0 --port 8002 > /tmp/moviebox.log 2>&1 &
+    nohup ./venv/bin/python -m uvicorn moviebox_api_server:app --host 0.0.0.0 --port 8002 > /tmp/moviebox.log 2>&1 &
     echo "MovieBox API started on port 8002"
 else
     echo "MovieBox API already running on port 8002"
