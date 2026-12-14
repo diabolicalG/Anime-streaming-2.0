@@ -43,6 +43,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: actions/setup-node@v4
         with:
@@ -51,6 +53,12 @@ jobs:
 
       - name: Clean install
         run: npm ci
+
+      - name: Prisma generate
+        run: npx prisma generate --schema apps/backend/prisma/schema.prisma
+
+      - name: Prisma migrate deploy
+        run: npx prisma migrate deploy --schema apps/backend/prisma/schema.prisma
 
       - name: Typecheck
         run: |
