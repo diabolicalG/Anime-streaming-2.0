@@ -144,7 +144,14 @@ async function render({
 
   const unmount = () => act(async () => root.unmount());
 
-  return { result, video: videoElement!, rerender, unmount, hlsClass: mockHlsClass };
+  return {
+    result,
+    getResult: () => result,
+    video: videoElement!,
+    rerender,
+    unmount,
+    hlsClass: mockHlsClass,
+  };
 }
 
 beforeEach(() => {
@@ -255,6 +262,39 @@ describe('useHls', () => {
       expect(result.hls).toBeNull();
       expect(result.error).not.toBeNull();
       expect((result.error as Error).message).toContain('Unsupported playback');
+    });
+  });
+
+  describe('source expiry (segment 410)', () => {
+    it('surfaces an expired-source error immediately on HTTP 410 frag errors without retrying the dead URL', async () => {
+      const video = createVideoElement();
+      const { getResult } = await render({
+        videoElement: video,
+        src: 'https://example.com/manifest.m3u8',
+        isSupported: true,
+        nativeHls: false,
+      });
+
+      const errorCall = mockOn.mock.calls.find(([event]) => event === 'error');
+      expect(errorCall, 'hls ERROR handler registered').toBeTruthy();
+      const onError = errorCall![1] as (event: unknown, data: unknown) => void;
+
+      await act(async () => {
+        onError(null, {
+          fatal: true,
+          type: 'networkError',
+          details: 'fragLoadError',
+          frag: { level: 0, duration: 10, url: 'https://example.com/seg.ts' },
+          response: { code: 410 },
+        });
+      });
+
+      const err = getResult().error as Error | null;
+      expect(err).not.toBeNull();
+      // VideoPlayer expiry detection keys off these substrings.
+      expect(err!.message).toContain('410');
+      expect(err!.message).toContain('expired');
+      expect(mockStartLoad).not.toHaveBeenCalled();
     });
   });
 

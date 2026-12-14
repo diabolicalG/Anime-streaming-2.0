@@ -259,6 +259,15 @@ export function useHls(
         }
 
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          // HTTP 410 from the stream proxy = signed source URL expired.
+          // Retrying the same URL cannot help; surface expiry immediately
+          // so the caller refetches sources. This covers segment (frag)
+          // load errors as well as manifest load errors. The message must
+          // contain '410'/'expired' — VideoPlayer detects expiry from them.
+          if (status === 410) {
+            setError(new Error(`HLS source expired (HTTP 410): ${data.details}`));
+            return;
+          }
           if (networkRetryRef.current < MAX_NETWORK_RETRIES) {
             networkRetryRef.current += 1;
             const delay = Math.pow(2, networkRetryRef.current) * 1000; // backoff
@@ -268,7 +277,11 @@ export function useHls(
             return;
           }
           // Exhausted retries — expose fatal error for source fallback.
-          setError(new Error(`HLS network error exhausted: ${data.details}`));
+          setError(
+            new Error(
+              `HLS network error exhausted: ${data.details}${status != null ? ` (HTTP ${status})` : ''}`
+            )
+          );
           return;
         }
 
