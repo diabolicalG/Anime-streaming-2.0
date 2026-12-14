@@ -73,8 +73,13 @@ async def proxy_segment(url: str, referer: str):
     h = HEADERS.copy()
     h["Referer"] = referer
     result = await _stealth.fetch_with_escalation(url, headers=h)
-    # result: {"status": int, "content": str, "headers": dict}
-    return Response(content=result["content"], media_type="video/mp2t")
+    # result: {"status": int, "content": str, "content_bytes": bytes, "headers": dict}
+    # Segments are binary: pass raw bytes through, never the decoded text.
+    body = result.get("content_bytes")
+    if body is None:
+        content = result["content"]
+        body = content.encode("utf-8", "surrogateescape") if isinstance(content, str) else content
+    return Response(content=body, media_type="video/mp2t")
 
 
 @app.get("/", response_class=HTMLResponse)

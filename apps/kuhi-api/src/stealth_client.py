@@ -83,8 +83,12 @@ class StealthSession:
         status_code = r.status.as_int()
         if status_code != 200:
             raise RuntimeError(f"wreq status {status_code}")
-        # Get text content
+        # Get text content and raw bytes (bytes stay intact for binary segments)
         text = await r.text()
+        try:
+            body_bytes = await r.bytes()
+        except Exception:
+            body_bytes = text.encode("utf-8", "surrogateescape")
         # Reject Cloudflare challenge pages early
         body_lower = text.lower()
         if "cloudflare" in body_lower or "just a moment" in body_lower or "cf-challenge" in body_lower:
@@ -95,7 +99,7 @@ class StealthSession:
             key = bytes(k).decode('utf-8', errors='replace') if isinstance(k, (bytes, memoryview)) else str(k)
             val = bytes(v).decode('utf-8', errors='replace') if isinstance(v, (bytes, memoryview)) else str(v)
             headers_dict[key] = val
-        return r, text, headers_dict
+        return r, text, headers_dict, body_bytes
 
     async def _curl_get(self, url: str, headers: Optional[Dict[str, str]] = None):
         """Perform a GET via curl_cffi AsyncSession."""
@@ -108,8 +112,12 @@ class StealthSession:
         status_code = r.status.as_int()
         if status_code != 200:
             raise RuntimeError(f"wreq status {status_code}")
-        # Get text content
+        # Get text content and raw bytes (bytes stay intact for binary segments)
         text = await r.text()
+        try:
+            body_bytes = await r.bytes()
+        except Exception:
+            body_bytes = text.encode("utf-8", "surrogateescape")
         # Reject Cloudflare challenge pages early
         body_lower = text.lower()
         if "cloudflare" in body_lower or "just a moment" in body_lower or "cf-challenge" in body_lower:
@@ -120,7 +128,7 @@ class StealthSession:
             key = bytes(k).decode('utf-8', errors='replace') if isinstance(k, (bytes, memoryview)) else str(k)
             val = bytes(v).decode('utf-8', errors='replace') if isinstance(v, (bytes, memoryview)) else str(v)
             headers_dict[key] = val
-        return r, text, headers_dict
+        return r, text, headers_dict, body_bytes
 
     async def _curl_post(self, url: str, headers: Optional[Dict[str, str]] = None, json: Any = None):
         """Perform a POST via curl_cffi AsyncSession."""
@@ -155,14 +163,15 @@ class StealthSession:
                 try:
                     with attempt:
                         if method.upper() == "POST":
-                            r, text, headers_dict = await self._wreq_post(url, headers=headers, json=kwargs.get('json'))
+                            r, text, headers_dict, body_bytes = await self._wreq_post(url, headers=headers, json=kwargs.get('json'))
                         else:
-                            r, text, headers_dict = await self._wreq_get(url, headers=headers)
+                            r, text, headers_dict, body_bytes = await self._wreq_get(url, headers=headers)
                         status = r.status.as_int()
                         # Success: return standardized dict
                         return {
                             "status": status,
                             "content": text,
+                            "content_bytes": body_bytes,
                             "headers": headers_dict,
                         }
                 except RuntimeError:
@@ -196,6 +205,7 @@ class StealthSession:
                                 return {
                                     "status": status,
                                     "content": body,
+                                    "content_bytes": r.content if isinstance(getattr(r, "content", None), (bytes, bytearray)) else body.encode("utf-8", "surrogateescape"),
                                     "headers": dict(r.headers),
                                 }
                     except RuntimeError:
@@ -219,11 +229,12 @@ class StealthSession:
                 async for attempt in retrying:
                     try:
                         with attempt:
-                            r, text, headers_dict = await self._wreq_get(url, headers=new_headers)
+                            r, text, headers_dict, body_bytes = await self._wreq_get(url, headers=new_headers)
                             status = r.status.as_int()
                             return {
                                 "status": status,
                                 "content": text,
+                                "content_bytes": body_bytes,
                                 "headers": headers_dict,
                             }
                     except RuntimeError:
