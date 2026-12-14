@@ -111,10 +111,11 @@ describe('MovieBoxPlayer', () => {
       const callArgs = useHlsMock.mock.calls[0];
       const config = callArgs[2];
 
-      // The config should include referer and headers (with cookie merged)
+      // Cookie is applied server-side by the /api/stream proxy (browsers
+      // forbid setting it), so the player must NOT forward it as a header.
       expect(config.referrer).toBe('https://moviebox.example');
       expect(config.headers).toBeDefined();
-      expect(config.headers?.Cookie).toBe('session=abc123; auth=xyz');
+      expect(config.headers?.Cookie).toBeUndefined();
       expect(config.headers?.['X-Custom']).toBe('value');
       expect(config.headers?.['Authorization']).toBe('Bearer token');
       // isM3U8 should be true for .m3u8 URLs
@@ -323,7 +324,7 @@ describe('MovieBoxPlayer', () => {
       );
 
       const firstCall = useHlsMock.mock.calls[0];
-      expect(firstCall[2]?.headers?.Cookie).toBe('session=ep1');
+      expect(firstCall[2]?.headers?.Cookie).toBeUndefined(); // server-side proxy applies it
       expect(firstCall[2]?.referrer).toBe('https://moviebox.example/ep1');
 
       // Switch to episode 2 with different auth
@@ -338,7 +339,7 @@ describe('MovieBoxPlayer', () => {
       );
 
       const lastCall = useHlsMock.mock.calls[useHlsMock.mock.calls.length - 1];
-      expect(lastCall[2]?.headers?.Cookie).toBe('session=ep2');
+      expect(lastCall[2]?.headers?.Cookie).toBeUndefined(); // server-side proxy applies it
       expect(lastCall[2]?.referrer).toBe('https://moviebox.example/ep2');
       expect(lastCall[2]?.headers?.['X-Episode']).toBe('2');
     });
