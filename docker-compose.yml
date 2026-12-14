@@ -40,7 +40,9 @@ services:
     container_name: anime_anivexa
     environment:
       - PORT=4000
-    ports: ["4000:4000"]
+    # Internal only: reachable from backend via the compose network,
+    # not published to the host.
+    expose: ["4000"]
     restart: unless-stopped
 
   kuhi:
@@ -48,7 +50,9 @@ services:
       context: .
       dockerfile: docker/kuhi.Dockerfile
     container_name: anime_kuhi
-    ports: ["8000:8000"]
+    # Internal only: reachable from backend via the compose network,
+    # not published to the host.
+    expose: ["8000"]
     restart: unless-stopped
 
   miruro:
@@ -56,7 +60,9 @@ services:
       context: .
       dockerfile: docker/miruro.Dockerfile
     container_name: anime_miruro
-    ports: ["8001:8001"]
+    # Internal only: reachable from backend via the compose network,
+    # not published to the host.
+    expose: ["8001"]
     restart: unless-stopped
 
   moviebox:
@@ -64,7 +70,9 @@ services:
       context: .
       dockerfile: docker/moviebox.Dockerfile
     container_name: anime_moviebox
-    ports: ["8002:8002"]
+    # Internal only: reachable from backend via the compose network,
+    # not published to the host.
+    expose: ["8002"]
     restart: unless-stopped
 
   backend:
