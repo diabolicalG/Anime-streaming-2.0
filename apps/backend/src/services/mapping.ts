@@ -136,32 +136,77 @@ export type DirectResolveVerdict = 'verified' | 'rejected' | 'unknown';
 const TITLE_SIMILARITY_THRESHOLD = 0.8;
 
 /**
- * Title comparison that actually runs on real provider titles: exact
- * normalized equality is too strict (providers add "Season 3", "The Final
- * Season", format suffixes, ...), so also accept token-subset matches
- * ("Shingeki no Kyojin 3" within "Shingeki no Kyojin Season 3") and high
- * string similarity.
+ * Tokens a provider may add/omit around an otherwise identical title
+ * without changing which entry it is ("Season" in "Title Season 3" for the
+ * AniList entry "Title 3", "TV" format labels). Anything else extra —
+ * sequel names ("Shippuden"), "Movie"/"Film", extra season numbers —
+ * distinguishes a different entry and must reject.
+ */
+const SAFE_EXTRA_TOKENS = new Set(['season', 'tv']);
+
+const ROMAN_NUMERALS: Record<string, string> = {
+  i: '1',
+  ii: '2',
+  iii: '3',
+  iv: '4',
+  v: '5',
+  vi: '6',
+  vii: '7',
+  viii: '8',
+  ix: '9',
+  x: '10',
+  xi: '11',
+  xii: '12',
+};
+
+/** Season/part numbers (digits or roman numerals) as a sorted list. */
+function seasonNumbers(tokens: string[]): string[] {
+  const nums: string[] = [];
+  for (const t of tokens) {
+    if (/^\d+$/.test(t)) nums.push(String(parseInt(t, 10)));
+    else if (ROMAN_NUMERALS[t]) nums.push(ROMAN_NUMERALS[t]);
+  }
+  return nums.sort();
+}
+
+function sameNumberList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/**
+ * Title comparison that runs on real provider titles without accepting
+ * sequels, movies, or other seasons:
+ * - exact normalized equality matches;
+ * - season/part numbers must agree exactly (so "Title 2" never matches
+ *   the "Title 3" entry, however similar the strings are);
+ * - tokens present on only one side must be safe suffix words
+ *   ("Season"/"TV") — "Naruto" vs "Naruto Shippuden" differs by
+ *   "Shippuden", so it rejects in both directions;
+ * - high string similarity (typo tolerance) is allowed only when the
+ *   season numbers agree.
  */
 function titlesMatch(providerTitle: string, anilistTitles: string[]): boolean {
   const pt = normalizeTitle(providerTitle);
   if (!pt) return false;
   const ptTokens = pt.split(' ').filter(Boolean);
   const ptTokenSet = new Set(ptTokens);
+  const ptNumbers = seasonNumbers(ptTokens);
 
   for (const raw of anilistTitles) {
     const at = normalizeTitle(raw);
     if (!at) continue;
-    if (at === pt || at.includes(pt) || pt.includes(at)) return true;
+    if (at === pt) return true;
 
     const atTokens = at.split(' ').filter(Boolean);
-    const minTokens = Math.min(ptTokens.length, atTokens.length);
-    if (
-      minTokens >= 2 &&
-      (atTokens.every((t) => ptTokenSet.has(t)) ||
-        ptTokens.every((t) => atTokens.includes(t)))
-    ) {
-      return true;
-    }
+    if (!sameNumberList(ptNumbers, seasonNumbers(atTokens))) continue;
+
+    const atTokenSet = new Set(atTokens);
+    const extraPT = [...ptTokenSet].filter((t) => !atTokenSet.has(t));
+    const extraAT = [...atTokenSet].filter((t) => !ptTokenSet.has(t));
+    const onlySafeExtras =
+      extraPT.every((t) => SAFE_EXTRA_TOKENS.has(t)) &&
+      extraAT.every((t) => SAFE_EXTRA_TOKENS.has(t));
+    if (onlySafeExtras) return true;
 
     if (stringSimilarity(pt, at) >= TITLE_SIMILARITY_THRESHOLD) return true;
   }

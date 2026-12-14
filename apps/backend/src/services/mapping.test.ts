@@ -58,6 +58,79 @@ describe('verifyDirectResolve title matching', () => {
   });
 });
 
+describe('verifyDirectResolve rejects sequels, movies and other seasons', () => {
+  let detailSpy: any;
+
+  afterEach(() => {
+    detailSpy?.mockRestore();
+    vi.restoreAllMocks();
+  });
+
+  const cases: Array<{
+    name: string;
+    providerTitle: string;
+    anilistRomaji: string;
+  }> = [
+    {
+      name: 'sequel provider title vs base entry (Naruto Shippuden != Naruto)',
+      providerTitle: 'Naruto Shippuden',
+      anilistRomaji: 'Naruto',
+    },
+    {
+      name: 'base provider title vs sequel entry (Naruto != Naruto Shippuden)',
+      providerTitle: 'Naruto',
+      anilistRomaji: 'Naruto Shippuden',
+    },
+    {
+      name: 'later season provider title vs season 1 entry',
+      providerTitle: 'Shingeki no Kyojin Season 3',
+      anilistRomaji: 'Shingeki no Kyojin',
+    },
+    {
+      name: 'season 1 provider title vs season 3 entry',
+      providerTitle: 'Shingeki no Kyojin',
+      anilistRomaji: 'Shingeki no Kyojin 3',
+    },
+    {
+      name: 'different season number with near-identical title',
+      providerTitle: 'Shingeki no Kyojin 2',
+      anilistRomaji: 'Shingeki no Kyojin 3',
+    },
+    {
+      name: 'movie provider title vs series entry',
+      providerTitle: 'One Piece Film: Red',
+      anilistRomaji: 'One Piece',
+    },
+    {
+      name: 'series provider title vs movie entry',
+      providerTitle: 'One Piece',
+      anilistRomaji: 'One Piece Film: Red',
+    },
+  ];
+
+  for (const c of cases) {
+    it(`rejects: ${c.name}`, async () => {
+      detailSpy = stubAnilistDetail({ romaji: c.anilistRomaji, native: 'ネイティブ' });
+      const provider = fakeProvider('miruro', async () => ({ title: c.providerTitle }));
+      await expect(verifyDirectResolve(provider, 424242)).resolves.toBe('rejected');
+    });
+  }
+
+  it('still verifies season-word variant when the season number matches', async () => {
+    detailSpy = stubAnilistDetail({ romaji: 'Shingeki no Kyojin 3', native: '進撃の巨人' });
+    const provider = fakeProvider('miruro', async () => ({
+      title: 'Shingeki no Kyojin Season 3',
+    }));
+    await expect(verifyDirectResolve(provider, 424242)).resolves.toBe('verified');
+  });
+
+  it('still verifies exact titles', async () => {
+    detailSpy = stubAnilistDetail({ romaji: 'Naruto', native: 'ナルト' });
+    const provider = fakeProvider('miruro', async () => ({ title: 'Naruto' }));
+    await expect(verifyDirectResolve(provider, 424242)).resolves.toBe('verified');
+  });
+});
+
 describe('resolveProviderId direct-resolve preference', () => {
   let providersSpy: any;
   let detailSpy: any;
