@@ -13,6 +13,7 @@ import {
   isHostAllowed,
   isRefAllowed,
   fetchUpstream,
+  cancelBodyQuietly,
   classifyResponse,
   readManifestText,
   rewriteManifest,
@@ -115,11 +116,8 @@ export const streamProxyHandler = async (
 
   if (upstreamRes.status < 200 || upstreamRes.status >= 300) {
     if (upstreamRes.body) {
-      try {
-        await upstreamRes.body.cancel();
-      } catch {
-        /* upstream already closed */
-      }
+      // Do not await cancel(): it can hang on large upstream error bodies.
+      cancelBodyQuietly(upstreamRes.body);
     }
 
     // Settlar returns 403 when the signed URL is past its TTL.
@@ -159,12 +157,12 @@ export const streamProxyHandler = async (
       return;
     }
 
-    if (!upstreamRes.body) {
-      throw new StreamProxyError(
-        'STREAM_PROXY_UPSTREAM_ERROR',
-        'Upstream returned an empty body'
-      );
-    }
+  if (!upstreamRes.body) {
+    throw new StreamProxyError(
+      'STREAM_PROXY_UPSTREAM_ERROR',
+      'Upstream returned an empty body'
+    );
+  }
 
     for (const name of FORWARDED_RESPONSE_HEADERS) {
       const value = upstreamRes.headers.get(name);

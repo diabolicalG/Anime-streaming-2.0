@@ -204,6 +204,26 @@ export async function fetchUpstream(
   }) as unknown as Promise<Response>;
 }
 
+/**
+ * Cancel a response body without awaiting it. Awaiting cancel() on a
+ * tee'd/cloned branch can hang indefinitely (the other branch may never be
+ * read), which stalls classification of large segment bodies. Fire the
+ * cancel with a short race so a stuck cancel cannot block the caller.
+ */
+export function cancelBodyQuietly(body: {
+  cancel: () => Promise<unknown>;
+}): void {
+  try {
+    const pending = Promise.resolve(body.cancel()).catch(() => undefined);
+    void Promise.race([
+      pending,
+      new Promise((resolve) => setTimeout(resolve, 100)),
+    ]);
+  } catch {
+    /* upstream already closed */
+  }
+}
+
 export async function peekResponseIsManifest(res: Response): Promise<boolean> {
   if (!res.body) return false;
   const reader = res.clone().body?.getReader();
@@ -216,11 +236,7 @@ export async function peekResponseIsManifest(res: Response): Promise<boolean> {
   } catch {
     return false;
   } finally {
-    try {
-      await reader.cancel();
-    } catch {
-      /* upstream already closed */
-    }
+    cancelBodyQuietly(reader);
   }
 }
 
