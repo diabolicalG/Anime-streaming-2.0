@@ -23,4 +23,3 @@ dist-ssr/
 .aider*
 apps/kuhi-api/.venv/
 __pycache__/
-Miruro API/
