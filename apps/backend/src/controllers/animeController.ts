@@ -231,13 +231,32 @@ export const animeController = {
       if (!anivexa) {
         throw new AppError(503, 'PROVIDER_UNAVAILABLE', 'Anivexa provider not registered');
       }
-      const rawSources = await anivexa.getEpisodeSources(providerAnimeId, String(episode), audio);
-      const sources = filterSourcesForAudio(rawSources, audio);
-      if (sources.length === 0) {
-        if (audio && rawSources.length > 0) {
-          throw audioFilteredEmptyError(rawSources, audio);
+      // Via the registry so this direct path gets the same episode cache +
+      // circuit breaker (with timeout) as every other provider.
+      let sources: StreamSource[];
+      try {
+        sources = await providerRegistry.getEpisodeSourcesFromProvider(
+          'anivexa',
+          providerAnimeId,
+          String(episode),
+          audio
+        );
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (audio && code === 'NO_SOURCES') {
+          const details = (err as { details?: { availableAudio?: AudioKind[] } }).details;
+          throw new AppError(404, 'NO_SOURCES', `No ${audio} sources available for this episode`, {
+            requestedAudio: audio,
+            availableAudio: details?.availableAudio ?? [],
+          });
         }
-        throw new AppError(404, 'NO_SOURCES', 'No sources from Anivexa');
+        if (
+          err instanceof Error &&
+          /^No stream sources available from provider anivexa/.test(err.message)
+        ) {
+          throw new AppError(404, 'NO_SOURCES', 'No sources from Anivexa');
+        }
+        throw err;
       }
       return res.json({ success: true, data: withProxyUrls(sources) });
     }
@@ -400,13 +419,17 @@ export const animeController = {
         if (anivexa.supportsDub) extraAvailable.push('dub');
       } else {
         try {
-          const rawSources = await anivexa.getEpisodeSources(
+          // Via the registry for episode cache + circuit breaker parity
+          // (previously this called the provider directly, bypassing both).
+          // The registry already audio-filters and throws a NO_SOURCES error
+          // carrying availableAudio, which collectAvailable below consumes.
+          const sources = await providerRegistry.getEpisodeSourcesFromProvider(
+            'anivexa',
             resolved.providerId,
             String(epNum),
             audio
           );
-          seenRaw.push(...rawSources);
-          const sources = filterSourcesForAudio(rawSources, audio);
+          seenRaw.push(...sources);
           if (sources.length > 0) {
             return res.json({ success: true, data: withProxyUrls(sources) });
           }

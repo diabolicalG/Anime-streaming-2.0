@@ -130,7 +130,15 @@ describe('animeController.getAnilistEpisodeSources integration', () => {
     mockConsumet.search.mockResolvedValue([{ id: 'consumet-123' }]);
 
     getProviderSpy = vi.spyOn(providerRegistry, 'getProvider').mockImplementation(providerFor as any);
-    getEpsSpy = vi.spyOn(providerRegistry, 'getEpisodeSourcesFromProvider').mockImplementation(async () => [] as any);
+    // Anivexa now resolves through the registry (cache + breaker parity);
+    // delegate its registry calls to the anivexa mock so existing cases
+    // keep driving behaviour through mockAnivexa.getEpisodeSources.
+    getEpsSpy = vi.spyOn(providerRegistry, 'getEpisodeSourcesFromProvider').mockImplementation(
+      async (name: string, pid: string, epid: string, audio?: string) => {
+        if (name === 'anivexa') return mockAnivexa.getEpisodeSources(pid, epid, audio);
+        return [] as any;
+      }
+    );
 
     const app = express();
     app.use(express.json());
