@@ -1,0 +1,7 @@
+fastapi
+httpx
+uvicorn
+python-dotenv
+curl_cffi
+tenacity
+aiobreaker

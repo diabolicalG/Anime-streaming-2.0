@@ -1,9 +1,6 @@
 [submodule "moviebox-mobile-api"]
 	path = moviebox-mobile-api
 	url = https://github.com/solo12345689/moviebox-internal-api.git
-[submodule "Miruro API"]
-	path = Miruro API
-	url = https://github.com/walterwhite-69/Miruro-API.git
 [submodule "services/kuhi"]
 	path = services/kuhi
 	url = https://github.com/aryaniiil/anime-api.git
