@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { progressRateLimiter } from '../middleware/rateLimiter';
 import { prisma } from '../config/prisma';
 import { AppError } from '../middleware/errorHandler';
 
@@ -110,7 +111,7 @@ router.get('/reactions', async (req, res) => {
   res.json({ success: true, data: { likes, dislikes, mine: mine?.type ?? null } });
 });
 
-router.post('/history', async (req, res) => {
+router.post('/history', progressRateLimiter, async (req, res) => {
   const input = historySchema.parse(req.body);
   const userId = req.user!.userId;
 
