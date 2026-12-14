@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: anime_streaming
+          POSTGRES_USER: anime_user
+          POSTGRES_PASSWORD: anime_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U anime_user -d anime_streaming"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://anime_user:anime_pass@localhost:5432/anime_streaming?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-jwt-secret-at-least-32-chars-long
+      JWT_REFRESH_SECRET: ci-jwt-refresh-secret-32-chars00
+      STREAM_PROXY_ALLOWED_HOSTS: media.settlar.io,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz
+      STREAM_PROXY_ALLOWED_REFERRER_HOSTS: krussdomi.com,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz,media.settlar.io
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Clean install
+        run: npm ci
+
+      - name: Typecheck
+        run: |
+          npm run typecheck --workspace=apps/backend
+          npm run typecheck --workspace=apps/frontend
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Backend tests (real Postgres + Redis)
+        run: npm run test --workspace=apps/backend
+
+      - name: Frontend tests
+        run: npm run test --workspace=apps/frontend
+
+      - name: Build
+        run: |
+          npm run build --workspace=apps/backend
+          npm run build --workspace=apps/frontend
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python sidecars compile
+        run: |
+          python -m py_compile apps/kuhi-api/src/main.py apps/kuhi-api/src/stealth_client.py
+          python -m py_compile "Miruro API/api.py"
+          python -m py_compile moviebox-mobile-api/moviebox_api_server.py
