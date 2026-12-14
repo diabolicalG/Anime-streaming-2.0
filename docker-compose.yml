@@ -33,10 +33,46 @@ services:
       retries: 5
     restart: unless-stopped
 
+  anivexa:
+    build:
+      context: .
+      dockerfile: docker/anivexa.Dockerfile
+    container_name: anime_anivexa
+    environment:
+      - PORT=4000
+    ports: ["4000:4000"]
+    restart: unless-stopped
+
+  kuhi:
+    build:
+      context: .
+      dockerfile: docker/kuhi.Dockerfile
+    container_name: anime_kuhi
+    ports: ["8000:8000"]
+    restart: unless-stopped
+
+  miruro:
+    build:
+      context: "./Miruro API"
+      dockerfile: Dockerfile
+    container_name: anime_miruro
+    environment:
+      - PORT=8001
+    ports: ["8001:8001"]
+    restart: unless-stopped
+
+  moviebox:
+    build:
+      context: .
+      dockerfile: docker/moviebox.Dockerfile
+    container_name: anime_moviebox
+    ports: ["8002:8002"]
+    restart: unless-stopped
+
   backend:
     build:
-      context: ./apps/backend
-      dockerfile: Dockerfile.dev
+      context: .
+      dockerfile: apps/backend/Dockerfile.dev
     container_name: anime_backend
     environment:
       - NODE_ENV=development
@@ -50,34 +86,50 @@ services:
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost:5173}
       - ANILIST_API_URL=${ANILIST_API_URL:-https://graphql.anilist.co}
       - CONSUMET_BASE_URL=${CONSUMET_BASE_URL:-https://api.consumet.org}
-      - ANIVEXA_BASE_URL=${ANIVEXA_BASE_URL:-https://api.anivexa.com}
+      - ANIVEXA_API_URL=http://anivexa:4000
+      - ANIVEXA_BASE_URL=http://anivexa:4000
+      - KUHI_API_URL=http://kuhi:8000
+      - MIRURO_API_URL=http://miruro:8001
+      - MOVIEBOX_API_URL=http://moviebox:8002
+      - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS:-media.settlar.io,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz,hls.krussdomi.com,playeng.animeapps.top}
+      - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS:-krussdomi.com,playeng.animeapps.top,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz,media.settlar.io}
       - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-900000}
       - RATE_LIMIT_MAX_REQUESTS=${RATE_LIMIT_MAX_REQUESTS:-100}
       - PORT=${PORT:-3000}
     volumes:
-      - ./apps/backend:/app
-      - /app/node_modules
+      - ./apps/backend:/repo/apps/backend
+      - /repo/node_modules
     ports: ["3000:3000"]
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: npm run dev
+      anivexa:
+        condition: service_started
+      kuhi:
+        condition: service_started
+      miruro:
+        condition: service_started
+      moviebox:
+        condition: service_started
+    # Sidecars run as their own services in compose; backend container only
+    # runs the API server + sync scheduler.
+    command: npx concurrently -n be,sch "npm run dev:server" "npm run dev:scheduler"
     restart: unless-stopped
 
   frontend:
     build:
-      context: ./apps/frontend
-      dockerfile: Dockerfile.dev
+      context: .
+      dockerfile: apps/frontend/Dockerfile.dev
     container_name: anime_frontend
     environment:
       - BACKEND_URL=http://backend:3000
       - VITE_API_URL=
       - VITE_ANILIST_API_URL=https://graphql.anilist.co
     volumes:
-      - ./apps/frontend:/app
-      - /app/node_modules
+      - ./apps/frontend:/repo/apps/frontend
+      - /repo/node_modules
     ports: ["5173:5173"]
     depends_on:
       - backend

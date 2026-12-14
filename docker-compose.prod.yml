@@ -3,14 +3,30 @@ version: '3.8'
 services:
   backend:
     build:
-      context: ./apps/backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/backend/Dockerfile
     environment:
       - NODE_ENV=production
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
+      - ANIVEXA_API_URL=http://anivexa:4000
+      - ANIVEXA_BASE_URL=http://anivexa:4000
+      - KUHI_API_URL=http://kuhi:8000
+      - MIRURO_API_URL=http://miruro:8001
+      - MOVIEBOX_API_URL=http://moviebox:8002
+      - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS}
+      - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS}
     volumes: []
     ports: []
     expose: ["3000"]
-    command: npm run start
+    command: ["node", "dist/index.js"]
+    depends_on:
+      - anivexa
+      - kuhi
+      - miruro
+      - moviebox
     deploy:
       resources:
         limits:
@@ -21,10 +37,40 @@ services:
           memory: 512M
     restart: always
 
+  anivexa:
+    build:
+      context: .
+      dockerfile: docker/anivexa.Dockerfile
+    expose: ["4000"]
+    restart: always
+
+  kuhi:
+    build:
+      context: .
+      dockerfile: docker/kuhi.Dockerfile
+    expose: ["8000"]
+    restart: always
+
+  miruro:
+    build:
+      context: "./Miruro API"
+      dockerfile: Dockerfile
+    environment:
+      - PORT=8001
+    expose: ["8001"]
+    restart: always
+
+  moviebox:
+    build:
+      context: .
+      dockerfile: docker/moviebox.Dockerfile
+    expose: ["8002"]
+    restart: always
+
   frontend:
     build:
-      context: ./apps/frontend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/frontend/Dockerfile
     volumes: []
     ports: []
     expose: ["80"]
@@ -48,15 +94,3 @@ services:
       - frontend
       - backend
     restart: always
-
-  # pgbouncer for connection pooling (Phase 5)
-  # pgbouncer:
-  #   image: edoburu/pgbouncer:latest
-  #   environment:
-  #     DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/anime_streaming
-  #     POOL_MODE: transaction
-  #     MAX_CLIENT_CONN: 1000
-  #     DEFAULT_POOL_SIZE: 25
-  #   ports: ["6432:6432"]
-  #   depends_on: [postgres]
-  #   restart: always

@@ -1,0 +1,14 @@
+.git
+node_modules
+**/node_modules
+**/.venv
+**/venv
+Miruro API/.venv
+**/__pycache__
+dist
+**/dist
+.env
+.env.*
+!.env.example
+*.log
+coverage
