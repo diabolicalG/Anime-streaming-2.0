@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
 import { api } from '../services/api';
 import { anilistApi } from '../services/anilist';
@@ -26,9 +26,9 @@ export default function WatchlistPage() {
 
   const items = (list.data ?? []).slice(0, 30);
 
-  const details = items.map((item) => ({
-    item,
-    query: useQuery({
+  // useQueries (not useQuery inside map) — hooks must not be called in loops.
+  const detailResults = useQueries({
+    queries: items.map((item) => ({
       queryKey: ['anime', 'detail', item.animeId],
       queryFn: async () => {
         const result = await anilistApi.detail(item.animeId);
@@ -36,13 +36,13 @@ export default function WatchlistPage() {
       },
       enabled: item.animeId > 0,
       staleTime: 60 * 60 * 1000,
-    }),
-  }));
+    })),
+  });
 
-  const entries = details
-    .map(({ item, query }) => ({
+  const entries = items
+    .map((item, index) => ({
       item,
-      anime: query.data as AniListMedia | undefined,
+      anime: detailResults[index]?.data as AniListMedia | undefined,
     }))
     .filter((entry): entry is { item: WatchlistItem; anime: AniListMedia } =>
       entry.anime != null

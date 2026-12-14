@@ -364,6 +364,19 @@ describe('mapping direct-resolve does not cache', () => {
   });
 
   it('returns the direct-resolve provider without writing the mapping cache', async () => {
+    // Deterministic: both direct providers are unverifiable here, so the
+    // first unverifiable candidate (anivexa) is the fallback. (With a live
+    // Miruro, its title-verified result would legitimately win instead.)
+    const anivexa = {
+      name: 'anivexa',
+      getAnimeInfo: vi.fn().mockRejectedValue(new Error('no info endpoint')),
+    };
+    const miruro = {
+      name: 'miruro',
+      getAnimeInfo: vi.fn().mockRejectedValue(new Error('upstream down')),
+    };
+    vi.spyOn(providerRegistry, 'getAllProviders').mockReturnValue([anivexa, miruro] as any);
+
     const resolved = await mappingService.resolveProviderId(21);
 
     expect(resolved).toEqual({ providerId: '21', providerName: 'anivexa' });

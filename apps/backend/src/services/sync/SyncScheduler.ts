@@ -128,8 +128,8 @@ export class SyncScheduler {
 
   private scheduleAllProviders(): void {
     const providerConfigs = {
-      consumet: require('../../config/discovery').getProviderConfig('consumet'),
-      anivexa: require('../../config/discovery').getProviderConfig('anivexa'),
+      consumet: getProviderConfig('consumet'),
+      anivexa: getProviderConfig('anivexa'),
     };
 
     for (const [providerId, config] of Object.entries(providerConfigs)) {

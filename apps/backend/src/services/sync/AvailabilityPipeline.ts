@@ -73,4 +73,4 @@ export class AvailabilityPipeline {
   }
 }
 
-export const availabilityPipeline = new AvailabilityPipeline(new (require('@prisma/client').PrismaClient)());
+export const availabilityPipeline = new AvailabilityPipeline(new PrismaClient());

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
 import { api } from '../services/api';
@@ -28,9 +28,9 @@ export default function HistoryPage() {
 
   const items = (list.data ?? []).slice(0, 30);
 
-  const detailQueries = items.map((item) => ({
-    animeId: item.animeId,
-    query: useQuery({
+  // useQueries (not useQuery inside map) — hooks must not be called in loops.
+  const detailQueries = useQueries({
+    queries: items.map((item) => ({
       queryKey: ['anime', 'detail', item.animeId],
       queryFn: async () => {
         const result = await anilistApi.detail(item.animeId);
@@ -38,8 +38,8 @@ export default function HistoryPage() {
       },
       enabled: item.animeId > 0,
       staleTime: 60 * 60 * 1000,
-    }),
-  }));
+    })),
+  });
 
   const remove = async (id: string) => {
     try {
@@ -75,7 +75,7 @@ export default function HistoryPage() {
         <div className="kuro-history-list">
           {items.map((item, index) => {
             const anime: AniListMedia | undefined =
-              detailQueries[index]?.query.data;
+              detailQueries[index]?.data;
             return (
               <div key={item.animeId + '-' + item.episode} className="kuro-history-item">
                 {anime?.coverImage?.large ? (

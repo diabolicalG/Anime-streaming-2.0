@@ -1,9 +1,6 @@
 import { useIsCompact } from '../../hooks/useIsCompact';
 
-interface QualitySelectorProps {
-}
-
-export function QualitySelector({ }: QualitySelectorProps) {
+export function QualitySelector() {
   const isCompact = useIsCompact();
 
   return (

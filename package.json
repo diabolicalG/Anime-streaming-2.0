@@ -14,7 +14,7 @@
     "build": "npm run build --workspaces",
     "build:backend": "npm run build --workspace=apps/backend",
     "build:frontend": "npm run build --workspace=apps/frontend",
-    "lint": "npm run lint --workspaces",
+    "lint": "npm run lint --workspace=apps/backend && npm run lint --workspace=apps/frontend",
     "lint:backend": "npm run lint --workspace=apps/backend",
     "lint:frontend": "npm run lint --workspace=apps/frontend",
     "db:generate": "npm run db:generate --workspace=apps/backend",

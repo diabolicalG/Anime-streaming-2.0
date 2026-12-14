@@ -190,7 +190,7 @@ export function VideoPlayer({
     playRequestRef.current = true;
     try {
       await videoEl.play();
-    } catch (err) {
+    } catch {
       // Media not ready yet — retry on canplay. Also check readyState to catch
       // the case where canplay already fired between the reject and this catch.
       if (videoEl.readyState >= 2 && videoEl.paused) {
