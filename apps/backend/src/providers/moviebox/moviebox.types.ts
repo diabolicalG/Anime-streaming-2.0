@@ -38,6 +38,8 @@ export interface MovieboxStream extends StreamSource {
   duration?: number;
   subtitleUrl?: string | null;
   subtitle_url?: string | null;
+  /** Server-side /api/stream URL carrying cookie+referer when allowlisted. */
+  proxiedUrl?: string;
   streamId?: string | null;
   season?: number;
   episode?: number;

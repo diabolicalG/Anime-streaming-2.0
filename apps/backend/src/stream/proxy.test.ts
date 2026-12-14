@@ -1,5 +1,15 @@
-import { describe, it, expect } from 'vitest';
-import { classifyResponse, peekResponseIsManifest } from './proxy';
+import { describe, it, expect, vi } from 'vitest';
+
+const wreqMock = vi.hoisted(() => ({ fetch: vi.fn(async () => new Response('ok')) }));
+vi.mock('wreq-js', () => ({ fetch: wreqMock.fetch }));
+
+import {
+  classifyResponse,
+  peekResponseIsManifest,
+  fetchUpstream,
+  encodeProxyHeaders,
+  decodeProxyHeaders,
+} from './proxy';
 
 /**
  * A cloned body whose reader.cancel() never resolves — this mirrors the
@@ -53,6 +63,21 @@ describe('peekResponseIsManifest', () => {
     const htmlHead = new TextEncoder().encode('<!DOCTYPE html><html><body>not a manifest');
     const res = fakeResponse('text/html; charset=utf-8', htmlHead);
     await expect(withTimeout(classifyResponse(res), 1000)).resolves.toBe('segment');
+  });
+
+  it('fetchUpstream sends Cookie and Referer server-side from the header bundle', async () => {
+    wreqMock.fetch.mockClear();
+    const ref = encodeProxyHeaders({
+      cookie: 'session_id=abc123',
+      referer: 'https://anizone.to/watch/1',
+    });
+    expect(ref).toBeTruthy();
+    expect(decodeProxyHeaders(ref).cookie).toBe('session_id=abc123');
+
+    await fetchUpstream('https://cdn.example.com/master.m3u8', ref);
+    const [, init] = (wreqMock.fetch as any).mock.calls[0];
+    expect(init.headers.Cookie).toBe('session_id=abc123');
+    expect(init.headers.Referer).toBe('https://anizone.to/watch/1');
   });
 
   it('still detects manifests by magic bytes when content-type is generic', async () => {

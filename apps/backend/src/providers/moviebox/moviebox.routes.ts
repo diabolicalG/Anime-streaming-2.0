@@ -12,7 +12,44 @@ import {
   getMovieboxEpisodes,
   getMovieboxStream,
 } from './moviebox.service';
-import type { MovieboxErrorCode, MovieboxProviderResult } from './moviebox.types';
+import type {
+  MovieboxErrorCode,
+  MovieboxProviderResult,
+  MovieboxStream,
+} from './moviebox.types';
+import {
+  encodeProxyHeaders,
+  encodeToken,
+  isHostAllowed,
+  isRefAllowed,
+} from '../../stream/proxy';
+
+/**
+ * Browsers cannot set Cookie/Referer headers on fetch/XHR, so a MovieBox
+ * stream that needs them only plays if the backend proxies it. When the
+ * upstream host is on the stream-proxy allowlist, expose `proxiedUrl`
+ * (raw `url` kept for API compatibility). The proxy host/referer
+ * allowlists still gate everything — nothing is loosened here.
+ */
+export function withProxiedStreamUrl(stream: MovieboxStream): MovieboxStream {
+  let parsed: URL;
+  try {
+    parsed = new URL(stream.url);
+  } catch {
+    return stream;
+  }
+  if (!isHostAllowed(parsed.hostname)) return stream;
+
+  const referer = stream.referer || stream.referrer || undefined;
+  const cookie =
+    stream.cookie || stream.headers?.Cookie || stream.headers?.cookie || undefined;
+  const ref = encodeProxyHeaders({
+    referer: referer && isRefAllowed(referer) ? referer : undefined,
+    cookie,
+  });
+  const proxiedUrl = `/api/stream?src=${encodeToken(stream.url)}${ref ? `&ref=${ref}` : ''}`;
+  return { ...stream, proxiedUrl };
+}
 
 const router = Router();
 
@@ -207,7 +244,7 @@ router.get('/stream/:subjectId', async (req, res) => {
   });
 
   if (!result.ok) throw toHttpError(result);
-  res.json({ success: true, data: result.data });
+  res.json({ success: true, data: withProxiedStreamUrl(result.data) });
 });
 
 export default router;

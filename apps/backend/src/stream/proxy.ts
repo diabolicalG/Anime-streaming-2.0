@@ -46,6 +46,9 @@ export interface ProxyHeaders {
   referer?: string;
   'x-embed'?: string;
   origin?: string;
+  /** Sent server-side only. Browsers forbid setting Cookie via fetch/XHR,
+   *  so streams that need a session cookie must ride the proxy bundle. */
+  cookie?: string;
 }
 
 export function encodeToken(value: string): string {
@@ -68,7 +71,7 @@ export function decodeToken(token: string): string {
 }
 
 export function encodeProxyHeaders(headers: ProxyHeaders): string | undefined {
-  const hasAny = headers.referer || headers['x-embed'] || headers.origin;
+  const hasAny = headers.referer || headers['x-embed'] || headers.origin || headers.cookie;
   if (!hasAny) return undefined;
   return encodeToken(JSON.stringify(headers));
 }
@@ -192,6 +195,7 @@ export async function fetchUpstream(
 
   if (bundle.origin) headers.Origin = bundle.origin;
   if (bundle['x-embed']) headers['X-Embed'] = bundle['x-embed'];
+  if (bundle.cookie) headers.Cookie = bundle.cookie;
   if (init?.range) headers.Range = init.range;
 
   return wreqFetch(url, {

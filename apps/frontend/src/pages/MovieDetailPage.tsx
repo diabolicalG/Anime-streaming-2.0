@@ -121,7 +121,7 @@ function DetailBody({
           <div className="kuro-hero-actions">
             {isPlayable(detail) && (
               <MovieBoxPlayer
-                streamUrl={movieStream?.url ?? null}
+                streamUrl={movieStream?.proxiedUrl ?? movieStream?.url ?? null}
                 cookie={movieStream?.cookie}
                 referer={movieStream?.referer}
                 headers={movieStream?.headers}
@@ -371,7 +371,7 @@ function SeriesEpisodes({
             </div>
           ) : (
             <MovieBoxPlayer
-              streamUrl={episodeStream?.url ?? null}
+              streamUrl={episodeStream?.proxiedUrl ?? episodeStream?.url ?? null}
               cookie={episodeStream?.cookie}
               referer={episodeStream?.referer}
               headers={episodeStream?.headers}

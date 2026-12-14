@@ -52,8 +52,16 @@ export function MovieBoxPlayer({
   const [selectedQuality, setSelectedQuality] = useState<string | null>(null);
 
   const isHls = isHlsProp ?? Boolean(streamUrl && /\.m3u8(?:[?#]|$)/i.test(streamUrl));
-  const combinedHeaders = { ...headers };
-  if (cookie) combinedHeaders.Cookie = cookie;
+  // Browsers forbid setting Cookie/Referer via fetch/XHR — those headers are
+  // applied server-side by the /api/stream proxy (see backend proxiedUrl).
+  // Strip them here so we never rely on headers the browser will drop.
+  const combinedHeaders: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    const lower = key.toLowerCase();
+    if (lower === 'cookie' || lower === 'referer' || lower === 'referrer') continue;
+    combinedHeaders[key] = value;
+  }
+  void cookie;
   const { error: hlsError, levels, setLevel } = useHls(videoEl, streamUrl && isHls ? streamUrl : null, {
     referrer: referer,
     headers: Object.keys(combinedHeaders).length > 0 ? combinedHeaders : undefined,
