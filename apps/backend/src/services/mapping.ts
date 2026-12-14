@@ -131,28 +131,67 @@ function normalizeTitle(title: string): string {
     .trim();
 }
 
-async function verifyDirectResolve(
+export type DirectResolveVerdict = 'verified' | 'rejected' | 'unknown';
+
+const TITLE_SIMILARITY_THRESHOLD = 0.8;
+
+/**
+ * Title comparison that actually runs on real provider titles: exact
+ * normalized equality is too strict (providers add "Season 3", "The Final
+ * Season", format suffixes, ...), so also accept token-subset matches
+ * ("Shingeki no Kyojin 3" within "Shingeki no Kyojin Season 3") and high
+ * string similarity.
+ */
+function titlesMatch(providerTitle: string, anilistTitles: string[]): boolean {
+  const pt = normalizeTitle(providerTitle);
+  if (!pt) return false;
+  const ptTokens = pt.split(' ').filter(Boolean);
+  const ptTokenSet = new Set(ptTokens);
+
+  for (const raw of anilistTitles) {
+    const at = normalizeTitle(raw);
+    if (!at) continue;
+    if (at === pt || at.includes(pt) || pt.includes(at)) return true;
+
+    const atTokens = at.split(' ').filter(Boolean);
+    const minTokens = Math.min(ptTokens.length, atTokens.length);
+    if (
+      minTokens >= 2 &&
+      (atTokens.every((t) => ptTokenSet.has(t)) ||
+        ptTokens.every((t) => atTokens.includes(t)))
+    ) {
+      return true;
+    }
+
+    if (stringSimilarity(pt, at) >= TITLE_SIMILARITY_THRESHOLD) return true;
+  }
+  return false;
+}
+
+/**
+ * Verify a direct-resolve candidate against AniList titles.
+ * - 'verified': provider returned a title that matches this AniList entry.
+ * - 'rejected': provider returned a title for a different anime.
+ * - 'unknown':  no comparable title could be obtained (provider cannot
+ *               provide info, upstream down, AniList fetch failed). The
+ *               caller may still use such a candidate as a last resort,
+ *               but it must not short-circuit verified providers.
+ */
+export async function verifyDirectResolve(
   provider: StreamingProvider,
   anilistId: number
-): Promise<boolean> {
+): Promise<DirectResolveVerdict> {
   let info: { title?: string } | null = null;
   try {
     info = (await provider.getAnimeInfo(String(anilistId))) as { title?: string };
   } catch {
-    // Provider cannot provide anime info (e.g. Anivexa) or is unavailable;
-    // direct-resolve providers accept AniList IDs natively, so assume supported.
-    return true;
+    return 'unknown';
   }
 
-  // No title on the returned info: getAnimeInfo succeeded without throwing,
-  // so assume supported (conservative).
   if (!info || !info.title) {
-    return true;
+    return 'unknown';
   }
 
-  const providerTitle = normalizeTitle(info.title);
-
-  // Fetch AniList detail for title comparison.
   let anilistTitles: string[] = [];
   try {
     const detail = await anilistService.getDetail(anilistId);
@@ -167,15 +206,14 @@ async function verifyDirectResolve(
       ...(media?.synonyms || []),
     ].filter((t): t is string => Boolean(t));
   } catch {
-    // No title comparison possible; getAnimeInfo succeeded, so assume supported.
-    return true;
+    return 'unknown';
   }
 
   if (anilistTitles.length === 0) {
-    return true;
+    return 'unknown';
   }
 
-  return anilistTitles.some((t) => normalizeTitle(t) === providerTitle);
+  return titlesMatch(info.title, anilistTitles) ? 'verified' : 'rejected';
 }
 
 async function resolveProviderId(
@@ -205,32 +243,51 @@ async function resolveProviderId(
     providers.map((p) => p.name)
   );
 
-  // Direct-resolve providers accept AniList IDs natively — no probing needed.
-  // A probe would call getAnimeInfo(), which is slow (scrapes upstreams) and
-  // unnecessary since these providers can serve any episode by number.
-  // This is an unverified candidate (no health/support probe), so it is
-  // intentionally NOT written to the 7-day mapping cache.
+  // Direct-resolve providers accept AniList IDs natively. Verify by title
+  // when the provider can supply one: a title-verified candidate wins
+  // immediately; a rejected candidate is skipped; an unverifiable one
+  // (e.g. Anivexa, which has no info endpoint) is kept only as a fallback
+  // so behaviour is unchanged when nothing can be verified.
+  // Direct candidates are intentionally NOT written to the 7-day cache.
+  let firstUnknown: { providerId: string; providerName: string } | null = null;
   for (const provider of providers) {
     if (!DIRECT_RESOLVE_PROVIDERS.has(provider.name)) continue;
 
     console.log(
       `[mapping] Verifying ${anilistId} directly via ${provider.name}`
     );
-    const verified = await verifyDirectResolve(provider, anilistId);
-    if (!verified) {
+    const verdict = await verifyDirectResolve(provider, anilistId);
+    if (verdict === 'rejected') {
       console.log(
-        `[mapping] Direct resolve via ${provider.name} failed verification; skipping`
+        `[mapping] Direct resolve via ${provider.name} rejected by title match; skipping`
       );
+      continue;
+    }
+    if (verdict === 'unknown') {
+      console.log(
+        `[mapping] Direct resolve via ${provider.name} unverifiable; keeping as fallback`
+      );
+      firstUnknown ??= {
+        providerId: String(anilistId),
+        providerName: provider.name,
+      };
       continue;
     }
 
     console.log(
-      `[mapping] Resolving ${anilistId} directly via ${provider.name}`
+      `[mapping] Resolving ${anilistId} directly via ${provider.name} (title-verified)`
     );
     return {
       providerId: String(anilistId),
       providerName: provider.name,
     };
+  }
+
+  if (firstUnknown) {
+    console.log(
+      `[mapping] Resolving ${anilistId} directly via ${firstUnknown.providerName} (unverified fallback)`
+    );
+    return firstUnknown;
   }
 
 
