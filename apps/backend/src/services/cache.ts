@@ -94,7 +94,8 @@ export const mappingCache = new CacheService('mapping:anilist');
 export const CACHE_TTL = {
   SEARCH: 6 * 60 * 60,
   ANIME: 1 * 60 * 60,
-  EPISODE_SOURCES: 6 * 60 * 60,
+  EPISODE_SOURCES: 5 * 60, // signed provider URLs expire fast; never serve stale sources
+  // (was 6h: expired Settlar URLs were replayed to players for hours)
   ANILIST_SEARCH: 6 * 60 * 60,
   ANILIST_DETAIL: 1 * 60 * 60,
   ANILIST_SEASONAL: 1 * 60 * 60,
