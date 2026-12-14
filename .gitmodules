@@ -1,6 +1,0 @@
-[submodule "moviebox-mobile-api"]
-	path = moviebox-mobile-api
-	url = https://github.com/solo12345689/moviebox-internal-api.git
-[submodule "services/kuhi"]
-	path = services/kuhi
-	url = https://github.com/aryaniiil/anime-api.git
