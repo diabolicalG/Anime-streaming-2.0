@@ -4,6 +4,8 @@ import { prisma } from './config/prisma';
 import { connectRedis, disconnectRedis } from './config/redis';
 import { providerRegistry } from './services/streaming';
 import { createSyncScheduler } from './services/sync/SyncScheduler';
+import { createSyncWorker } from './services/sync/Worker';
+import { SyncOrchestrator } from './services/sync/SyncOrchestrator';
 
 let shuttingDown = false;
 
@@ -23,6 +25,17 @@ async function startScheduler() {
     await scheduler.start();
     console.log('Sync scheduler started');
 
+    // Execute the jobs the scheduler enqueues. The worker claims jobs
+    // atomically (PENDING -> RUNNING), holds a per-provider Redis lock,
+    // and finalizes atomically; the scheduler's watchdog recovers stale
+    // RUNNING jobs. DiscoveryScheduler deliberately stays off.
+    const orchestrator = new SyncOrchestrator(prisma);
+    const worker = createSyncWorker(prisma, orchestrator);
+    void worker.start().catch((error) => {
+      console.error('SyncWorker exited with error:', error);
+    });
+    console.log('Sync worker started');
+
     const shutdown = async (signal: string) => {
       if (shuttingDown) return;
       shuttingDown = true;
@@ -31,6 +44,10 @@ async function startScheduler() {
 
       try {
         await scheduler.stop();
+        // Clean shutdown: stop claiming new jobs and wait for any
+        // in-flight job to finish (releasing its provider lock) before
+        // closing connections.
+        await worker.stop();
         await disconnectRedis();
         await prisma.$disconnect();
 
