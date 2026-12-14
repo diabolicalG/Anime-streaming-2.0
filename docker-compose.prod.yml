@@ -53,10 +53,8 @@ services:
 
   miruro:
     build:
-      context: "./Miruro API"
-      dockerfile: Dockerfile
-    environment:
-      - PORT=8001
+      context: .
+      dockerfile: docker/miruro.Dockerfile
     expose: ["8001"]
     restart: always
 
