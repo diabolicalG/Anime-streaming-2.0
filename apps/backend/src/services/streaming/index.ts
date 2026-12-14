@@ -130,22 +130,45 @@ class ProviderRegistry {
     }
   }
 
-  async getAnimeInfoWithFallback(providerId: string): Promise<ProviderDetail> {
+  async getAnimeInfoWithFallback(
+    providerId: string,
+    providerHint?: string
+  ): Promise<ProviderDetail> {
+    // Provider-prefixed IDs ("consumet:<slug>") name their owner explicitly.
+    const prefixed = providerId.match(/^([a-z]+):(.+)$/);
+    if (prefixed && this.getProvider(prefixed[1] as ProviderName)) {
+      providerHint = prefixed[1];
+      providerId = prefixed[2];
+    }
+
     const cacheKey = animeCacheKey(providerId);
     const cached = await animeCache.get<ProviderDetail>(cacheKey);
     if (cached) return cached;
 
     const isPotentialAniListId = /^\d+$/.test(providerId);
 
-    if (isPotentialAniListId) {
+    if (isPotentialAniListId && !providerHint) {
       const anilistId = parseInt(providerId, 10);
       const resolved = await mappingService.resolveProviderId(anilistId);
       if (resolved && resolved.providerId !== providerId) {
-        return this.getAnimeInfoWithFallback(resolved.providerId);
+        // Provider-specific ID: only its owner understands it. Recurse
+        // targeted instead of racing every provider with a foreign ID.
+        return this.getAnimeInfoWithFallback(resolved.providerId, resolved.providerName);
       }
+      if (resolved) providerHint = resolved.providerName;
     }
 
-    const providers = this.getAllProviders();
+    // Never race providers with IDs from a namespace they don't share:
+    // a mapped/hinted provider is the only candidate; a bare AniList ID is
+    // only sent to providers that natively accept AniList IDs (consumet
+    // slugs are excluded). Unknown non-numeric IDs keep the legacy race.
+    const ANILIST_NATIVE_PROVIDERS = new Set(['anivexa', 'miruro', 'kuhi']);
+    const hinted = providerHint ? this.getProvider(providerHint as ProviderName) : undefined;
+    const providers = hinted
+      ? [hinted]
+      : isPotentialAniListId
+        ? this.getAllProviders().filter((p) => ANILIST_NATIVE_PROVIDERS.has(p.name))
+        : this.getAllProviders();
 
     try {
       const detail = await Promise.any(

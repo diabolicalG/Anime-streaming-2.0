@@ -11,6 +11,10 @@ vi.mock('../cache', async (importOriginal) => {
       get: vi.fn().mockResolvedValue(null),
       set: vi.fn().mockResolvedValue(undefined),
     },
+    animeCache: {
+      get: vi.fn().mockResolvedValue(null),
+      set: vi.fn().mockResolvedValue(undefined),
+    },
   };
 });
 
@@ -383,5 +387,97 @@ describe('ProviderRegistry - getEpisodeSourcesFromProvider', () => {
 
     await expect(providerRegistry.getEpisodeSourcesFromProvider('consumet', 'test-id', 'ep-1'))
       .rejects.toThrow('No stream sources available from provider consumet');
+  });
+});
+describe('ProviderRegistry - getAnimeInfoWithFallback targeting', () => {
+  const detail = (id: string) =>
+    ({ id, title: `Title ${id}`, episodesList: [{ id: 'e1', number: 1 }] }) as any;
+
+  let originalWrapAnimeInfo: typeof providerCircuitBreakers.wrapAnimeInfo;
+  let originalResolveProviderId: typeof mappingService.resolveProviderId;
+  const originals = new Map<string, unknown>();
+
+  function stubProvider(name: string, impl: () => Promise<any>) {
+    const p: any = providerRegistry.getProvider(name as any);
+    if (!p) throw new Error(`provider ${name} not registered`);
+    originals.set(name, p.getAnimeInfo);
+    p.getAnimeInfo = vi.fn(impl);
+    return p.getAnimeInfo as ReturnType<typeof vi.fn>;
+  }
+
+  beforeEach(() => {
+    originalWrapAnimeInfo = providerCircuitBreakers.wrapAnimeInfo;
+    originalResolveProviderId = mappingService.resolveProviderId;
+    providerCircuitBreakers.wrapAnimeInfo = vi.fn(async (_n: string, fn: any) => fn()) as any;
+    mappingService.invalidateMapping = vi.fn().mockResolvedValue(undefined) as any;
+    originals.clear();
+  });
+
+  afterEach(() => {
+    providerCircuitBreakers.wrapAnimeInfo = originalWrapAnimeInfo;
+    mappingService.resolveProviderId = originalResolveProviderId;
+    for (const [name, fn] of originals) {
+      (providerRegistry.getProvider(name as any) as any).getAnimeInfo = fn;
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('calls only the mapped provider when AniList ID resolves to a provider-specific ID', async () => {
+    mappingService.resolveProviderId = vi.fn().mockResolvedValue({
+      providerId: 'one-piece-1234',
+      providerName: 'consumet',
+    });
+    const consumetInfo = stubProvider('consumet', async () => detail('one-piece-1234'));
+    const miruroInfo = stubProvider('miruro', async () => detail('wrong'));
+    const kuhiInfo = stubProvider('kuhi', async () => detail('wrong'));
+
+    const res: any = await providerRegistry.getAnimeInfoWithFallback('21');
+
+    expect(res.id).toBe('one-piece-1234');
+    expect(consumetInfo).toHaveBeenCalledWith('one-piece-1234');
+    expect(miruroInfo).not.toHaveBeenCalled();
+    expect(kuhiInfo).not.toHaveBeenCalled();
+  });
+
+  it('calls only the direct-resolve provider when the mapped ID equals the AniList ID', async () => {
+    mappingService.resolveProviderId = vi.fn().mockResolvedValue({
+      providerId: '21',
+      providerName: 'miruro',
+    });
+    const miruroInfo = stubProvider('miruro', async () => detail('21'));
+    const consumetInfo = stubProvider('consumet', async () => detail('wrong'));
+    const kuhiInfo = stubProvider('kuhi', async () => detail('wrong'));
+
+    const res: any = await providerRegistry.getAnimeInfoWithFallback('21');
+
+    expect(res.id).toBe('21');
+    expect(miruroInfo).toHaveBeenCalledTimes(1);
+    expect(consumetInfo).not.toHaveBeenCalled();
+    expect(kuhiInfo).not.toHaveBeenCalled();
+  });
+
+  it('does not send a raw AniList ID to consumet (slug namespace) when mapping fails', async () => {
+    mappingService.resolveProviderId = vi.fn().mockResolvedValue(null);
+    stubProvider('anivexa', async () => { throw new Error('no info'); });
+    const miruroInfo = stubProvider('miruro', async () => detail('21'));
+    stubProvider('kuhi', async () => { throw new Error('no info'); });
+    const consumetInfo = stubProvider('consumet', async () => detail('wrong'));
+
+    const res: any = await providerRegistry.getAnimeInfoWithFallback('21');
+
+    expect(res.id).toBe('21');
+    expect(miruroInfo).toHaveBeenCalled();
+    expect(consumetInfo).not.toHaveBeenCalled();
+  });
+
+  it('honours provider-prefixed IDs by calling only that provider with the bare ID', async () => {
+    const consumetInfo = stubProvider('consumet', async () => detail('one-piece-1234'));
+    const miruroInfo = stubProvider('miruro', async () => detail('wrong'));
+
+    const res: any = await providerRegistry.getAnimeInfoWithFallback('consumet:one-piece-1234');
+
+    expect(res.id).toBe('one-piece-1234');
+    expect(consumetInfo).toHaveBeenCalledWith('one-piece-1234');
+    expect(miruroInfo).not.toHaveBeenCalled();
   });
 });
