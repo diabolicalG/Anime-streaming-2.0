@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
-from ..schemas import AggregationRequest
-from ..routers.providers import get_registry, require_auth
+
 from ..aggregator import AggregationEngine
-from ..registry import Registry
+from ..routers.providers import require_auth
+from ..schemas import AggregationRequest
 
 router = APIRouter(tags=["aggregate"])
 _engine: AggregationEngine = None

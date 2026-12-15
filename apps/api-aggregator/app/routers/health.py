@@ -1,9 +1,9 @@
+
 from fastapi import APIRouter, Depends
-from typing import Optional
-from ..registry import Registry
-from ..routers.providers import get_registry, require_auth
-from ..metrics import metrics_text, content_type
 from fastapi.responses import PlainTextResponse
+
+from ..metrics import content_type, metrics_text
+from ..routers.providers import get_registry, require_auth
 
 router = APIRouter(tags=["health"])
 

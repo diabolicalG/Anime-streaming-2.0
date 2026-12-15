@@ -1,4 +1,3 @@
-import pytest
 from app.auth import authenticate, issue_tokens
 from app.security import decode_token
 

@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from typing import List
 
 from .adapters.base import get_adapter
 from .config import HEALTH_CHECK_INTERVAL_SECONDS
@@ -8,7 +7,7 @@ from .config import HEALTH_CHECK_INTERVAL_SECONDS
 logger = logging.getLogger(__name__)
 
 
-async def run_health_sweep(registry, timeout_ms: int = 3000) -> List[dict]:
+async def run_health_sweep(registry, timeout_ms: int = 3000) -> list[dict]:
     """Run one health-check pass over all enabled providers.
 
     Updates the registry (health status, latency, circuit breaker state)
@@ -16,7 +15,7 @@ async def run_health_sweep(registry, timeout_ms: int = 3000) -> List[dict]:
     open circuits are still probed so recovery is detected (half-open).
     """
     providers = await registry.list_providers()
-    results: List[dict] = []
+    results: list[dict] = []
 
     async def check(p: dict):
         adapter = get_adapter(p, timeout_ms=timeout_ms)
@@ -27,7 +26,7 @@ async def run_health_sweep(registry, timeout_ms: int = 3000) -> List[dict]:
 
     enabled = [p for p in providers if p.get("enabled")]
     swept = await asyncio.gather(*[check(p) for p in enabled], return_exceptions=True)
-    for p, r in zip(enabled, swept):
+    for p, r in zip(enabled, swept, strict=True):
         if isinstance(r, Exception):
             results.append({"provider": p["id"], "status": "unhealthy", "error": str(r)})
         else:
@@ -53,7 +52,7 @@ async def health_loop(registry, interval_seconds: int = None):
         await asyncio.sleep(interval)
 
 
-def route_order(providers: List[dict]) -> List[dict]:
+def route_order(providers: list[dict]) -> list[dict]:
     """Intelligent routing order: enabled + circuit closed first, then by priority.
 
     Failover is implicit: aggregation fans out concurrently and the merge

@@ -129,7 +129,8 @@ class _FakeEngine:
 def client():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from app.routers import providers, aggregate, health, auth, sync
+
+    from app.routers import aggregate, auth, health, providers, sync
 
     providers.set_registry(_FakeRegistry())
     aggregate.set_engine(_FakeEngine())
@@ -204,7 +205,7 @@ def test_refresh_via_body_issues_access_token(client):
 # ---------------------------------------------------------------- secrets
 
 def test_secret_encryption_roundtrip():
-    from app.security import encrypt_secret, decrypt_secret
+    from app.security import decrypt_secret, encrypt_secret
     ct = encrypt_secret("super-secret-value")
     assert "super-secret-value" not in ct
     assert decrypt_secret(ct) == "super-secret-value"
@@ -258,6 +259,7 @@ def test_cors_allowlist(client):
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.testclient import TestClient
+
     from app.config import CORS_ALLOW_ORIGINS
 
     app = FastAPI()
@@ -291,6 +293,7 @@ def test_role_grants_are_least_privilege():
 
 def test_restricted_url_swaps_credentials():
     from urllib.parse import urlsplit
+
     from app.db import _restricted_url
     u = _restricted_url("postgresql+asyncpg://warren:p%40ss@localhost:5432/mydb", "api_aggregator_role", "rolepw")
     parts = urlsplit(u)
@@ -306,8 +309,9 @@ async def test_restricted_role_operational_when_privileged_db_available():
     Locally (bootstrap user lacks CREATEROLE) this skips with a reason."""
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
-    from app.config import ASYNC_DATABASE_URL, AGGREGATOR_SCHEMA, DB_ROLE
+
     import app.db as db
+    from app.config import AGGREGATOR_SCHEMA, ASYNC_DATABASE_URL, DB_ROLE
 
     if not ASYNC_DATABASE_URL:
         pytest.skip("no DATABASE_URL configured")

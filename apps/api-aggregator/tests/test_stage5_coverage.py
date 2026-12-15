@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from app.aggregator import AggregationEngine, ProviderResult
 from app.config import DISCOVERY_TARGETS
 from app.discovery import _extra_providers_from_env, discover
-from app.routers import providers, sync as sync_router
+from app.routers import providers
+from app.routers import sync as sync_router
 
 
 class CaptureRegistry:

@@ -1,8 +1,8 @@
-import json
 import hashlib
+import json
 import logging
+
 import redis.asyncio as redis_async
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ class Cache:
         h = hashlib.sha256(json.dumps({"p": provider, "path": path, "params": params}, sort_keys=True).encode()).hexdigest()
         return f"cache:{provider}:{h}"
 
-    async def get(self, key: str) -> Optional[dict]:
+    async def get(self, key: str) -> dict | None:
         try:
             v = await self.redis.get(key)
             if v:
@@ -44,7 +44,7 @@ class Cache:
             return None
         return None
 
-    async def set(self, key: str, value: dict, ttl: Optional[int] = None):
+    async def set(self, key: str, value: dict, ttl: int | None = None):
         try:
             await self.redis.set(key, json.dumps(value), ex=ttl or self.default_ttl)
         except Exception as e:

@@ -10,13 +10,14 @@ trigger/retry mutations sit behind backend auth and are not proxied here)
 and a read-only discovery status route. If either surface is absent
 (older backend builds), this router reports ``available: false`` honestly.
 """
-import os
 import logging
+import os
+
 import httpx
 from fastapi import APIRouter, Depends
 
-from .providers import get_registry, require_auth
 from ..security import redact
+from .providers import get_registry, require_auth
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["sync"])

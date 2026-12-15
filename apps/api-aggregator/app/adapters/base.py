@@ -1,9 +1,10 @@
-from abc import ABC, abstractmethod
-from typing import Any, Dict, Optional
 import asyncio
-import httpx
 import json
 import time
+from abc import ABC, abstractmethod
+from typing import Any
+
+import httpx
 
 from ..security import redact
 
@@ -29,8 +30,8 @@ class BaseAdapter(ABC):
         self.base_url = provider.get("base_url") or provider.get("baseUrl")
         self.config = provider.get("config", {}) or {}
         # Decrypted secrets injected by the aggregation engine (never persisted)
-        self.secrets: Dict[str, str] = provider.get("secrets", {}) or {}
-        self._client: Optional[httpx.AsyncClient] = None
+        self.secrets: dict[str, str] = provider.get("secrets", {}) or {}
+        self._client: httpx.AsyncClient | None = None
         self._follow_redirects = bool(self.config.get("follow_redirects", False))
 
     async def _get_client(self) -> httpx.AsyncClient:
@@ -51,17 +52,17 @@ class BaseAdapter(ABC):
         self,
         method: str,
         url: str,
-        params: Optional[Dict[str, Any]] = None,
-        headers: Optional[Dict[str, str]] = None,
-        json_body: Optional[Any] = None,
-    ) -> Dict[str, Any]:
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        json_body: Any | None = None,
+    ) -> dict[str, Any]:
         """Execute one HTTP request with standardized error classification.
 
         Returns ``{"status", "body", "headers", "error"}``. Never raises for
         transport errors.
         """
         client = await self._get_client()
-        request_headers: Dict[str, str] = {}
+        request_headers: dict[str, str] = {}
         request_headers.update(self.get_auth_headers())
         if headers:
             request_headers.update(headers)
@@ -86,7 +87,7 @@ class BaseAdapter(ABC):
         except Exception as e:  # malformed / unexpected transport errors
             return {"status": 0, "body": None, "headers": {}, "error": redact(str(e))}
 
-    async def health_check(self) -> Dict[str, Any]:
+    async def health_check(self) -> dict[str, Any]:
         """Health check using the same credentials as a normal request.
 
         Uses the configured ``timeout_ms`` (not a hardcoded value) and the
@@ -120,10 +121,10 @@ class BaseAdapter(ABC):
             latency = (time.monotonic() - start) * 1000
             return {"status": "unhealthy", "latencyMs": round(latency, 2), "statusCode": 0, "error": redact(str(e))}
 
-    def get_config(self) -> Dict[str, Any]:
+    def get_config(self) -> dict[str, Any]:
         return self.config
 
-    def get_auth_headers(self) -> Dict[str, str]:
+    def get_auth_headers(self) -> dict[str, str]:
         """Build auth headers from decrypted provider secrets.
 
         All configured secrets are injected (the operator deliberately
@@ -134,7 +135,7 @@ class BaseAdapter(ABC):
         - ``api_key`` -> header named by ``config.auth_header_name`` (default ``X-API-Key``)
         - ``cookie`` -> ``Cookie`` header
         """
-        headers: Dict[str, str] = {}
+        headers: dict[str, str] = {}
         s = self.secrets
         bearer = s.get("bearer_token") or s.get("authorization") or s.get("token")
         if bearer:
@@ -152,10 +153,10 @@ class BaseAdapter(ABC):
     async def fetch(
         self,
         path: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         method: str = "GET",
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Dict[str, Any]:
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         ...
 
     @abstractmethod
@@ -163,7 +164,7 @@ class BaseAdapter(ABC):
         ...
 
 
-def _parse_body(body: Optional[str]) -> Any:
+def _parse_body(body: str | None) -> Any:
     if body is None or not body.strip():
         return None
     try:
@@ -176,10 +177,10 @@ class RestAdapter(BaseAdapter):
     async def fetch(
         self,
         path: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         method: str = "GET",
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Dict[str, Any]:
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         url = (self.base_url or "").rstrip("/") + (path or "")
         h = {**(headers or {}), **self.get_auth_headers()}
         resp = await self._request(method, url, params=params, headers=h)
@@ -202,10 +203,10 @@ class GraphQLAdapter(BaseAdapter):
     async def fetch(
         self,
         path: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         method: str = "POST",
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Dict[str, Any]:
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         url = self.base_url
         query = (params or {}).get("query") or self.config.get("default_query")
         variables = (params or {}).get("variables", {})
@@ -233,10 +234,10 @@ class HtmlScrapeAdapter(BaseAdapter):
     async def fetch(
         self,
         path: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         method: str = "GET",
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Dict[str, Any]:
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         url = (self.base_url or "").rstrip("/") + (path or "")
         h = {**(headers or {}), **self.get_auth_headers()}
         resp = await self._request("GET", url, params=params, headers=h)
@@ -307,10 +308,10 @@ class CookieSessionAdapter(RestAdapter):
     async def fetch(
         self,
         path: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         method: str = "GET",
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Dict[str, Any]:
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         url = (self.base_url or "").rstrip("/") + (path or "")
         client = await self._get_client()
         await self._sign_in(client)

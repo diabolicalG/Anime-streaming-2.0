@@ -8,9 +8,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .config import (
+    AGGREGATOR_SCHEMA,
     ALLOW_PRIVILEGED_DB_FALLBACK,
     ASYNC_DATABASE_URL,
-    AGGREGATOR_SCHEMA,
     DB_ROLE,
     DB_ROLE_PASSWORD,
     IS_PRODUCTION,
@@ -93,32 +93,40 @@ async def _ensure_schema_migrated(admin_engine) -> None:
     - Interrupted migrations leave Postgres DDL rolled back with the version
       unchanged, so re-running ``upgrade head`` safely retries.
 
-    Alembic's env drives its own event loop (``asyncio.run``), so the
-    migration runs in a worker thread.
+    A session-level advisory lock serializes migration across processes, so
+    multiple replicas starting simultaneously cannot race DDL. Alembic's env
+    drives its own event loop (``asyncio.run``), so the migration itself runs
+    in a worker thread while the lock connection is held by this loop.
     """
-    async with admin_engine.connect() as conn:
-        tables_exist = await conn.scalar(
-            text(f"SELECT to_regclass('{AGGREGATOR_SCHEMA}.providers') IS NOT NULL")
-        )
-        version_exists = await conn.scalar(
-            text(f"SELECT to_regclass('{AGGREGATOR_SCHEMA}.alembic_version') IS NOT NULL")
-        )
-    alembic_ini = Path(__file__).resolve().parent.parent / "alembic.ini"
-
-    def _run() -> None:
-        from alembic import command
-        from alembic.config import Config
-
-        cfg = Config(str(alembic_ini))
-        if tables_exist and not version_exists:
-            logger.warning(
-                "Legacy create_all install detected (tables exist, no alembic_version); "
-                "stamping head before upgrade"
+    lock_key = 727272727
+    async with admin_engine.connect() as lock_conn:
+        await lock_conn.execute(text(f"SELECT pg_advisory_lock({lock_key})"))
+        try:
+            tables_exist = await lock_conn.scalar(
+                text(f"SELECT to_regclass('{AGGREGATOR_SCHEMA}.providers') IS NOT NULL")
             )
-            command.stamp(cfg, "head")
-        command.upgrade(cfg, "head")
+            version_exists = await lock_conn.scalar(
+                text(f"SELECT to_regclass('{AGGREGATOR_SCHEMA}.alembic_version') IS NOT NULL")
+            )
+            alembic_ini = Path(__file__).resolve().parent.parent / "alembic.ini"
 
-    await asyncio.to_thread(_run)
+            def _run() -> None:
+                from alembic.config import Config
+
+                from alembic import command
+
+                cfg = Config(str(alembic_ini))
+                if tables_exist and not version_exists:
+                    logger.warning(
+                        "Legacy create_all install detected (tables exist, no alembic_version); "
+                        "stamping head before upgrade"
+                    )
+                    command.stamp(cfg, "head")
+                command.upgrade(cfg, "head")
+
+            await asyncio.to_thread(_run)
+        finally:
+            await lock_conn.execute(text(f"SELECT pg_advisory_unlock({lock_key})"))
     logger.info("Database migrations applied (schema=%s)", AGGREGATOR_SCHEMA)
 
 

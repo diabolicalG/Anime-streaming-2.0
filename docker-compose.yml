@@ -108,6 +108,7 @@ services:
       - MIRURO_API_URL=http://miruro:8001
       - MOVIEBOX_API_URL=http://moviebox:8002
       - SHIVRA_API_URL=http://shivra:8005
+      - AGGREGATOR_URL=http://api-aggregator:8006
       - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS:-media.settlar.io,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz,hls.krussdomi.com,playeng.animeapps.top}
       - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS:-krussdomi.com,playeng.animeapps.top,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz,media.settlar.io}
       - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-900000}
@@ -164,6 +165,11 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   frontend:
     build:

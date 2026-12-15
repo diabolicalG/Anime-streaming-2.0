@@ -1,22 +1,30 @@
-import socket
 import asyncio
 import logging
+import socket
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import PORT, REDIS_URL, CACHE_DEFAULT_TTL_SECONDS, HEALTH_CHECK_INTERVAL_SECONDS, CORS_ALLOW_ORIGINS, validate_config
-from app.logging_config import setup_logging
-from app.db import init_db
-from app.registry import Registry
-from app.discovery import discover
-from app.cache import Cache
-from app.rate_limiter import RateLimiter
 from app.aggregator import AggregationEngine
+from app.cache import Cache
+from app.config import (
+    CACHE_DEFAULT_TTL_SECONDS,
+    CORS_ALLOW_ORIGINS,
+    HEALTH_CHECK_INTERVAL_SECONDS,
+    PORT,
+    REDIS_URL,
+    validate_config,
+)
+from app.db import init_db
+from app.discovery import discover
+from app.logging_config import setup_logging
 from app.orchestration import health_loop
-from app.routers import providers, health, aggregate, auth, sync
+from app.rate_limiter import RateLimiter
+from app.registry import Registry
+from app.routers import aggregate, auth, health, providers, sync
+from app.routers.aggregate import get_engine, set_engine
 from app.routers.providers import set_registry
-from app.routers.aggregate import set_engine, get_engine
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -28,7 +36,7 @@ def check_port(port: int):
     try:
         s.bind(("0.0.0.0", port))
     except OSError as e:
-        raise RuntimeError(f"Port {port} is already in use: {e}")
+        raise RuntimeError(f"Port {port} is already in use: {e}") from e
     finally:
         s.close()
 
@@ -63,7 +71,7 @@ async def _stop_health_task():
     _health_task.cancel()
     try:
         await asyncio.wait_for(asyncio.shield(_health_task), timeout=5)
-    except (asyncio.TimeoutError, asyncio.CancelledError):
+    except (TimeoutError, asyncio.CancelledError):
         pass
     _health_task = None
 

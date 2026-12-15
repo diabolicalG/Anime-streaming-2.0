@@ -1,4 +1,3 @@
-import pytest
 from app.circuit_breaker import CircuitBreaker
 
 
@@ -11,7 +10,6 @@ def test_circuit_opens_after_threshold():
 
 
 def test_circuit_recovers_after_cooldown():
-    import time
     cb = CircuitBreaker(failure_threshold=2, cooldown_seconds=0)
     cb.record_failure()
     cb.record_failure()

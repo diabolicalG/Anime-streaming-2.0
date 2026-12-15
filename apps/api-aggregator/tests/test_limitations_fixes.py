@@ -115,12 +115,11 @@ def _row(pid="p", failures=0, state="unknown", opened_at=None):
 
 
 def test_to_record_rehydrates_open_breaker_within_cooldown():
-    from app.config import CIRCUIT_COOLDOWN_SECONDS
     from app.registry import Registry
 
     reg = Registry()
     row = _row(failures=5, state="open", opened_at=datetime.utcnow() - timedelta(seconds=1))
-    rec = reg._to_record(row)
+    reg._to_record(row)
     cb = reg.circuit_breakers["p"]
     assert cb.consecutive_failures == 5
     assert cb.state == "open"

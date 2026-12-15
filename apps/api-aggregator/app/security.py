@@ -1,12 +1,13 @@
-import os
-import re
 import base64
 import hashlib
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import UTC, datetime, timedelta
+
 from cryptography.fernet import Fernet
-from jose import jwt, JWTError
+from jose import jwt
 from passlib.context import CryptContext
-from .config import SECRET_KEY, JWT_SECRET, JWT_ALGORITHM, JWT_ACCESS_EXPIRY_MINUTES
+
+from .config import JWT_ACCESS_EXPIRY_MINUTES, JWT_ALGORITHM, JWT_SECRET, SECRET_KEY
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -57,13 +58,13 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 def create_access_token(subject: str, role: str = "viewer") -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=JWT_ACCESS_EXPIRY_MINUTES)
+    expire = datetime.now(UTC) + timedelta(minutes=JWT_ACCESS_EXPIRY_MINUTES)
     payload = {"sub": subject, "role": role, "exp": expire, "type": "access"}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
 def create_refresh_token(subject: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(days=7)
+    expire = datetime.now(UTC) + timedelta(days=7)
     payload = {"sub": subject, "exp": expire, "type": "refresh"}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 

@@ -66,7 +66,7 @@ def db_available():
 async def test_fresh_install_upgrade_downgrade_recovery(db_available):
     schema = _scratch_schema()
     env = {"AGGREGATOR_SCHEMA": schema, "NODE_ENV": "test"}
-    code = f"""
+    code = """
 import os
 from alembic.config import Config
 from alembic import command
@@ -233,6 +233,7 @@ class _BrokenRedis:
 @pytest.mark.asyncio
 async def test_cache_degrades_on_redis_failure(caplog):
     import logging
+
     from app.cache import Cache
 
     c = Cache("redis://localhost:6399")
@@ -246,6 +247,7 @@ async def test_cache_degrades_on_redis_failure(caplog):
 @pytest.mark.asyncio
 async def test_rate_limiter_fails_open_on_redis_failure(caplog):
     import logging
+
     from app.rate_limiter import RateLimiter
 
     rl = RateLimiter("redis://localhost:6399")
@@ -261,6 +263,7 @@ async def test_rate_limiter_concurrent_counts_exactly():
     """Concurrent allow() calls against real Redis: INCR atomicity means
     exactly rpm callers are admitted."""
     import asyncio as _aio
+
     from app.rate_limiter import RateLimiter
 
     rl = RateLimiter("redis://localhost:6379")

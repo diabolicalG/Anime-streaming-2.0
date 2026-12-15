@@ -7,18 +7,16 @@ adapter compatibility with the aggregation engine.
 """
 import asyncio
 import json
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.adapters.base import (
-    BaseAdapter,
     CookieSessionAdapter,
     GraphQLAdapter,
     HtmlScrapeAdapter,
     RestAdapter,
-    get_adapter,
 )
 from app.aggregator import AggregationEngine
 from app.security import redact

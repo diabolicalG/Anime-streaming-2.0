@@ -1,6 +1,7 @@
 import pytest
-from app.adapters.base import RestAdapter, CookieSessionAdapter, get_adapter
-from app.orchestration import run_health_sweep, route_order
+
+from app.adapters.base import CookieSessionAdapter, RestAdapter, get_adapter
+from app.orchestration import route_order
 
 
 class FakeRegistry:

@@ -1,5 +1,6 @@
 from datetime import datetime
-from sqlalchemy import Column, Index, String, Integer, Float, Boolean, DateTime, Text, JSON
+
+from sqlalchemy import JSON, Boolean, Column, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.orm import declarative_base
 
 from .config import AGGREGATOR_SCHEMA

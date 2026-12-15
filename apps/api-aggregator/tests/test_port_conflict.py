@@ -1,8 +1,9 @@
 import socket
-import pytest
 import sys
+
+import pytest
+
 sys.path.insert(0, "/home/warren/Anime-streaming 2.0/apps/api-aggregator")
-from app.config import PORT
 
 
 def test_port_conflict_detection_raises():
@@ -12,7 +13,6 @@ def test_port_conflict_detection_raises():
     s.bind(("0.0.0.0", 8099))
     s.listen(1)
     try:
-        import importlib.util
         # simulate check_port logic
         def check_port(port):
             ss = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -20,7 +20,7 @@ def test_port_conflict_detection_raises():
             try:
                 ss.bind(("0.0.0.0", port))
             except OSError as e:
-                raise RuntimeError(f"Port {port} in use: {e}")
+                raise RuntimeError(f"Port {port} in use: {e}") from e
             finally:
                 ss.close()
         with pytest.raises(RuntimeError):

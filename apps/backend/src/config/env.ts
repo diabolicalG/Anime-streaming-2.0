@@ -30,6 +30,9 @@ const schema = z.object({
   MIRURO_API_URL: z.string().url().default('http://localhost:8001'),
   MOVIEBOX_API_URL: z.string().url().default('http://localhost:8002'),
   SHIVRA_API_URL: z.string().url().default('http://127.0.0.1:8005'),
+  // Optional API aggregator (internal service). Unset = disabled; the backend
+  // never depends on it (status route reports enabled:false).
+  AGGREGATOR_URL: z.string().url().optional(),
   MOVIEBOX_DETAIL_TIMEOUT_MS: z.coerce.number().default(30000),
   MOVIEBOX_CATALOGUE_TIMEOUT_MS: z.coerce.number().default(15000),
   MOVIEBOX_RETRY_MAX_ATTEMPTS: z.coerce.number().default(3),

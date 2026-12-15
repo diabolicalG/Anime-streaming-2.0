@@ -1,6 +1,6 @@
 import logging
 import time
-from typing import Optional
+
 import redis.asyncio as redis_async
 
 logger = logging.getLogger(__name__)

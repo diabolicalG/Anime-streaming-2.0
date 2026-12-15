@@ -17,6 +17,7 @@ services:
       - MIRURO_API_URL=http://miruro:8001
       - MOVIEBOX_API_URL=http://moviebox:8002
       - SHIVRA_API_URL=http://shivra:8005
+      - AGGREGATOR_URL=http://api-aggregator:8006
       - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS}
       - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS}
     volumes: []
@@ -87,6 +88,11 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - AGGREGATOR_SCHEMA=api_aggregator
     restart: always
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   frontend:
     build:

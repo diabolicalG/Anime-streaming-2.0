@@ -1,0 +1,16 @@
+# Ruff configuration for the api-aggregator service.
+# Selected for real-bug coverage (pyflakes/bugbear/pyupgrade/import order);
+# formatting (line length) is intentionally not enforced here.
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+    "E501",    # line length handled by review, not lint
+    "BLE001",  # broad excepts are deliberate: adapters/engine classify errors into results
+    "DTZ003", "DTZ004",  # naive-UTC timestamps are the DB column convention (DateTime naive)
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["B017", "E731"]  # broad-exception asserts + lambda fakes are idiomatic in tests

@@ -9,8 +9,9 @@ os.environ.setdefault("JWT_SECRET", "test-jwt-secret-for-unit-tests-0123456789ab
 os.environ.setdefault("AGGREGATOR_DB_PASSWORD", "test-db-role-password-0123456789")
 os.environ.setdefault("CORS_ALLOW_ORIGINS", "http://trusted.example")
 
-import pytest
 import asyncio
+
+import pytest
 
 
 @pytest.fixture(scope="session")

@@ -1,11 +1,12 @@
 from datetime import datetime
-from typing import Optional
+
 from sqlalchemy import select
+
 from . import db
-from .models import Provider, ProviderSecret, Endpoint
-from .security import encrypt_secret, decrypt_secret
 from .circuit_breaker import CircuitBreaker
-from .config import CIRCUIT_FAILURE_THRESHOLD, CIRCUIT_COOLDOWN_SECONDS
+from .config import CIRCUIT_COOLDOWN_SECONDS, CIRCUIT_FAILURE_THRESHOLD
+from .models import Provider, ProviderSecret
+from .security import decrypt_secret, encrypt_secret
 
 
 class Registry:
@@ -104,7 +105,7 @@ class Registry:
             await s.commit()
             return True
 
-    async def get_secret(self, provider_id: str, key_name: str) -> Optional[str]:
+    async def get_secret(self, provider_id: str, key_name: str) -> str | None:
         async with db.SessionLocal() as s:
             res = await s.execute(select(ProviderSecret).where(ProviderSecret.provider_id == provider_id, ProviderSecret.key_name == key_name))
             sec = res.scalar_one_or_none()

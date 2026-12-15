@@ -5,9 +5,9 @@ from collections import defaultdict
 import redis.asyncio as redis_async
 from fastapi import APIRouter, HTTPException, Request
 
+from ..auth import authenticate, decode_token, get_users, issue_tokens
 from ..config import REDIS_URL
 from ..schemas import LoginRequest, RefreshRequest
-from ..auth import authenticate, issue_tokens, decode_token, get_users
 from ..security import create_access_token
 
 logger = logging.getLogger(__name__)
@@ -99,7 +99,7 @@ async def refresh(body: RefreshRequest):
             raise ValueError("not refresh")
         username = payload.get("sub")
     except Exception:
-        raise HTTPException(status_code=401, detail="Invalid refresh token")
+        raise HTTPException(status_code=401, detail="Invalid refresh token") from None
     users = get_users()
     if username not in users:
         raise HTTPException(status_code=401, detail="Unknown user")

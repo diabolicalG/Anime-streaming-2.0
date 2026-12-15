@@ -5,6 +5,7 @@ import { authMiddleware } from './middleware/auth';
 import userRoutes from './routes/user';
 import movieboxRoutes from './providers/moviebox/moviebox.routes';
 import discoveryRoutes from './routes/discovery';
+import aggregatorRoutes from './routes/aggregator';
 import { syncReadRouter, syncWriteRouter } from './routes/sync';
 
 const router = Router();
@@ -24,6 +25,9 @@ router.use('/sync', authMiddleware, syncWriteRouter);
 
 // Discovery visibility (read-only; scheduler deliberately disabled)
 router.use('/discovery', discoveryRoutes);
+
+// API aggregator visibility (optional internal consumer; auth-gated)
+router.use('/aggregator', authMiddleware, aggregatorRoutes);
 
 // Auth routes
 router.post('/auth/register', authController.register);

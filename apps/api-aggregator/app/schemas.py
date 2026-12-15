@@ -1,12 +1,12 @@
+from typing import Any
+
 from pydantic import BaseModel, Field
-from typing import Any, Optional, List, Dict
-from datetime import datetime
 
 
 class ProviderHealth(BaseModel):
     status: str = "unknown"
-    lastChecked: Optional[str] = None
-    latencyMs: Optional[float] = None
+    lastChecked: str | None = None
+    latencyMs: float | None = None
     consecutiveFailures: int = 0
 
 
@@ -20,7 +20,7 @@ class ProviderRecord(BaseModel):
     protocol: str = "rest"
     baseUrl: str
     authType: str = "none"
-    capabilities: List[str] = []
+    capabilities: list[str] = []
     priority: int = 5
     enabled: bool = True
     health: ProviderHealth = ProviderHealth()
@@ -33,21 +33,21 @@ class ProviderCreate(BaseModel):
     protocol: str = "rest"
     baseUrl: str
     authType: str = "none"
-    capabilities: List[str] = []
+    capabilities: list[str] = []
     priority: int = 5
     enabled: bool = True
-    config: Dict[str, Any] = {}
+    config: dict[str, Any] = {}
 
 
 class ProviderUpdate(BaseModel):
-    name: Optional[str] = None
-    protocol: Optional[str] = None
-    baseUrl: Optional[str] = None
-    authType: Optional[str] = None
-    capabilities: Optional[List[str]] = None
-    priority: Optional[int] = None
-    enabled: Optional[bool] = None
-    config: Optional[Dict[str, Any]] = None
+    name: str | None = None
+    protocol: str | None = None
+    baseUrl: str | None = None
+    authType: str | None = None
+    capabilities: list[str] | None = None
+    priority: int | None = None
+    enabled: bool | None = None
+    config: dict[str, Any] | None = None
 
 
 class SecretCreate(BaseModel):
@@ -56,30 +56,30 @@ class SecretCreate(BaseModel):
 
 
 class AggregationRequest(BaseModel):
-    providerIds: Optional[List[str]] = None
+    providerIds: list[str] | None = None
     strategy: str = Field(default="priority", pattern="^(union|priority|first-success|priority-merge)$")
-    timeoutMs: Optional[int] = None
+    timeoutMs: int | None = None
     allowPartial: bool = True
     failover: bool = False
-    path: Optional[str] = None
-    params: Dict[str, Any] = {}
+    path: str | None = None
+    params: dict[str, Any] = {}
 
 
 class SourceInfo(BaseModel):
     provider: str
-    endpoint: Optional[str] = None
+    endpoint: str | None = None
     status: int = 0
     latencyMs: float = 0
-    fields: List[str] = []
-    note: Optional[str] = None
+    fields: list[str] = []
+    note: str | None = None
 
 
 class AggregationResponse(BaseModel):
     data: Any = None
-    sources: List[SourceInfo] = []
+    sources: list[SourceInfo] = []
     aggregatedAt: str
     degraded: bool = False
-    errors: List[Dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
 
 
 class LoginRequest(BaseModel):

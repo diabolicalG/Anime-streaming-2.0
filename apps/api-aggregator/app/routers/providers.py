@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Header
-from typing import Optional
-from ..schemas import ProviderCreate, ProviderUpdate, SecretCreate, ProviderRecord
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from ..auth import get_role_from_token
 from ..registry import Registry
-from ..auth import get_role_from_token, get_subject_from_token
+from ..schemas import ProviderCreate, ProviderUpdate, SecretCreate
 
 router = APIRouter(prefix="/api/providers", tags=["providers"])
 
@@ -18,14 +19,14 @@ def get_registry() -> Registry:
     return _registry
 
 
-def require_auth(authorization: Optional[str] = Header(None)):
+def require_auth(authorization: str | None = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing token")
     token = authorization.split(" ", 1)[1]
     try:
         role = get_role_from_token(token)
     except Exception:
-        raise HTTPException(status_code=401, detail="Invalid token")
+        raise HTTPException(status_code=401, detail="Invalid token") from None
     return role
 
 
@@ -53,9 +54,9 @@ async def create_provider(body: ProviderCreate, role: str = Depends(require_admi
     reg = get_registry()
     try:
         rec = await reg.create_provider(body.model_dump(by_alias=True))
-    except Exception as e:
+    except Exception:
         # Never reflect upstream/DB exception text (may embed URLs/credentials).
-        raise HTTPException(status_code=400, detail="Provider could not be created")
+        raise HTTPException(status_code=400, detail="Provider could not be created") from None
     return rec
 
 
