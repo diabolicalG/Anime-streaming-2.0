@@ -1,5 +1,6 @@
 import httpx
 import os
+import secrets
 from dataclasses import dataclass
 from dotenv import load_dotenv
 
@@ -8,7 +9,7 @@ from typing import Optional, Dict, Any, List
 import logging
 import re
 import ipaddress
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, parse_qs
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +177,104 @@ class WCOStreamScraper:
         logger.warning("No embed link found for %s", episode_url)
         return None
 
+    _MEDIA_URL_RE = re.compile(r"https?://[^\s\"'<>]+\.(?:m3u8|mp4)(?:\?[^\s\"'<>]*)?")
+    _MEDIA_EXT_RE = re.compile(r"\.(?:m3u8|mp4)(?:\?|$)", re.IGNORECASE)
+
+    def _extract_media_url(self, html: str, base_url: str) -> Optional[str]:
+        """Pull a direct media (m3u8/mp4) URL out of a player page."""
+        candidates: List[str] = []
+
+        for m in re.finditer(
+            r'<meta[^>]+property=["\']og:video(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+            html,
+            re.IGNORECASE,
+        ):
+            candidates.append(m.group(1))
+        for m in re.finditer(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:video(?::secure_url)?["\']',
+            html,
+            re.IGNORECASE,
+        ):
+            candidates.append(m.group(1))
+
+        candidates.extend(self._MEDIA_URL_RE.findall(html))
+
+        # JS player config: {file: "..."} / source: "..."
+        for m in re.finditer(r'''(?:file|source|url)\s*:\s*["']([^"']+)["']''', html):
+            candidates.append(m.group(1))
+
+        seen = set()
+        for cand in candidates:
+            resolved = self._resolve_relative_url(cand)
+            if not resolved or resolved in seen:
+                continue
+            seen.add(resolved)
+            if not self._MEDIA_EXT_RE.search(resolved):
+                continue
+            if ".m3u8" in resolved:
+                return resolved
+            # Keep first mp4 as fallback if no m3u8 appears later.
+            if not any(".m3u8" in c for c in candidates):
+                return resolved
+        return None
+
+    async def _resolve_direct_media(self, embed_url: str) -> Optional[str]:
+        """Resolve an embed page URL to a direct media URL when possible.
+
+        The embed host serves an announcement gate first; its inline script
+        beacons POST /ad-verify {nonce,status,id} and then navigates to
+        video-js-old.php?<same>&n=<nonce>, whose player page used to carry
+        the media URL. We replay exactly that server-side flow. When the
+        host refuses (bot wall / announcement), returns None and the caller
+        keeps the embed URL — never a guessed media URL.
+        """
+        if self._MEDIA_EXT_RE.search(embed_url):
+            return embed_url
+        if self._client is None or self._client.is_closed:
+            return None
+
+        parsed = urlparse(embed_url)
+        if parsed.scheme not in ("http", "https"):
+            return None
+
+        headers = {"Referer": f"{self.base_url}/"}
+
+        # 1) Media may already be in the embed page itself.
+        try:
+            resp = await self._client.get(embed_url, headers=headers)
+            if resp.status_code == 200:
+                direct = self._extract_media_url(resp.text, embed_url)
+                if direct:
+                    return direct
+        except httpx.HTTPError:
+            pass  # fall through to the gate flow / embed fallback
+
+        # 2) Announcement-gate flow for .../inc/embed/index.php embeds.
+        if "embed/index.php" not in parsed.path:
+            return None
+
+        pid = (parse_qs(parsed.query).get("pid") or [""])[0]
+        nonce = secrets.token_hex(16)
+        try:
+            await self._client.post(
+                f"https://{parsed.hostname}/ad-verify",
+                json={"nonce": nonce, "status": "clear", "id": pid},
+                headers={"Referer": embed_url},
+            )
+            player_url = (
+                f"https://{parsed.hostname}/inc/embed/video-js-old.php"
+                f"?{parsed.query}&n={nonce}"
+            )
+            resp2 = await self._client.get(
+                player_url, headers={"Referer": embed_url}
+            )
+        except httpx.HTTPError:
+            return None
+
+        if resp2.status_code != 200:
+            return None
+        return self._extract_media_url(resp2.text, player_url)
+
     def _resolve_relative_url(self, url: str) -> str:
         """Resolve a possibly-relative URL against the WCOStream base."""
         resolved = urljoin(self.base_url.rstrip("/") + "/", url)
@@ -263,6 +362,17 @@ class WCOStreamScraper:
         for candidate_url in candidate_urls:
             embed_url = await self.extract_wco_embed_link(candidate_url)
             if embed_url:
+                # Prefer the direct media URL resolved from the embed
+                # page; fall back to the embed URL itself when the host
+                # refuses (bot wall / announcement gate).
+                direct = await self._resolve_direct_media(embed_url)
+                if direct and direct != embed_url:
+                    logger.info("Resolved direct media via player page: %s", direct)
+                    return StreamResult(
+                        url=direct,
+                        verified=True,
+                        verification_level="direct_media",
+                    )
                 return StreamResult(
                     url=embed_url,
                     verified=True,

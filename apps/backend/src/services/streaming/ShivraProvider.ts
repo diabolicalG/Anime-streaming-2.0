@@ -22,9 +22,10 @@ interface ShivraStreamEnvelope {
  * Shivra (apps/shivra-api) — dub-only embed fallback provider.
  *
  * Uses ONLY Shivra's stream endpoint (GET /anime/{id}/stream/{episode}),
- * which scrapes an English-dubbed WCOStream page and returns a verified
- * embed-page URL (not HLS). Sources are marked `isEmbed` so the frontend
- * plays them in a sandboxed iframe instead of the HLS player.
+ * which scrapes an English-dubbed WCOStream page. Shivra resolves the
+ * direct media URL when the embed host allows it (HLS source); otherwise
+ * it returns the embed page URL, marked `isEmbed` so the frontend plays
+ * it in a sandboxed iframe instead of the HLS player.
  *
  * Registered with the lowest priority (40) so the episode fallback chain
  * only reaches it after every HLS provider has failed. Dub gating happens
@@ -97,16 +98,24 @@ export class ShivraProvider implements StreamingProvider {
       return [];
     }
 
+    // Shivra usually returns the embed page URL; when its scraper resolves
+    // the direct media file instead, treat it as a normal HLS/file source
+    // (played by the HLS player via the /api/stream proxy with the WCO
+    // referer attached server-side).
+    const isDirectMedia = /\.(m3u8|mp4)$/i.test(parsed.pathname);
+    const isDirectHls = /\.m3u8$/i.test(parsed.pathname);
+
     return [
       {
         url: streamUrl,
-        // No quality label for embeds (the embed page decides its own quality).
+        // No quality label for Shivra sources.
         quality: '',
-        isM3U8: false,
-        isEmbed: true,
+        isM3U8: isDirectHls,
+        isEmbed: !isDirectMedia,
+        ...(isDirectMedia ? { referrer: 'https://www.wcostream.tv/' } : {}),
         subtitles: [],
         audio: 'dub',
-        sourceLabel: 'Shivra embed',
+        sourceLabel: isDirectMedia ? 'Shivra' : 'Shivra embed',
       },
     ];
   }

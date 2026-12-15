@@ -176,3 +176,69 @@ def test_fetch_title_variants_uses_anilist_id():
     assert seen["id_type"] == "anilist"
     assert variants["is_movie"] is True
     assert variants["titles"][0] == "Your Name."
+
+
+# --- direct media resolution ----------------------------------------------
+
+EMBED_URL = (
+    "https://embed.wcostream.com/inc/embed/index.php"
+    "?file=benim-yeni2%2F2%2FDeath%20Note%2FEP1.flv&fullhd=1&pid=47573&h=abc&t=1&embed=neptun"
+)
+EPISODE_URL = "https://www.wcostream.tv/death-note-episode-1-english-dubbed/"
+ANNOUNCEMENT_HTML = "<html><head><title>Announcement</title></head><body>gate</body></html>"
+PLAYER_HTML = (
+    '<html><head><title>Player</title></head><body>'
+    '<script>var player = {source: "https://cdn.example-cdn.net/hls/deathnote/playlist.m3u8?token=x"};</script>'
+    "</body></html>"
+)
+
+
+class _Resp:
+    def __init__(self, status_code, text=""):
+        self.status_code = status_code
+        self.text = text
+
+
+class GateClient:
+    is_closed = False
+
+    def __init__(self, player_html):
+        self._player_html = player_html
+        self.posts = []
+
+    async def get(self, url, headers=None):
+        if "video-js-old" in url:
+            return _Resp(200, self._player_html)
+        return _Resp(200, ANNOUNCEMENT_HTML)
+
+    async def post(self, url, json=None, headers=None):
+        self.posts.append((url, json))
+        return _Resp(204, "")
+
+
+def test_resolve_direct_media_via_gate_flow():
+    scraper = WCOStreamScraper(base_url="https://www.wcostream.tv")
+    scraper._client = GateClient(PLAYER_HTML)
+    direct = run(scraper._resolve_direct_media(EMBED_URL))
+    assert direct == "https://cdn.example-cdn.net/hls/deathnote/playlist.m3u8?token=x"
+    assert scraper._client.posts and scraper._client.posts[0][1]["status"] == "clear"
+
+
+def test_extract_stream_url_prefers_direct_media():
+    scraper = RecordingScraper({EPISODE_URL: EMBED_URL})
+    scraper._client = GateClient(PLAYER_HTML)
+    fake = FakeAniList(["Death Note"], is_movie=False)
+    result = run(scraper.extract_stream_url("1535", 1, anilist_client=fake))
+    assert result.verified is True
+    assert result.verification_level == "direct_media"
+    assert result.url.endswith(".m3u8?token=x")
+
+
+def test_extract_stream_url_falls_back_to_embed_when_gate_blocks():
+    scraper = RecordingScraper({EPISODE_URL: EMBED_URL})
+    scraper._client = GateClient(ANNOUNCEMENT_HTML)
+    fake = FakeAniList(["Death Note"], is_movie=False)
+    result = run(scraper.extract_stream_url("1535", 1, anilist_client=fake))
+    assert result.verified is True
+    assert result.verification_level == "embed_discovered"
+    assert result.url == EMBED_URL

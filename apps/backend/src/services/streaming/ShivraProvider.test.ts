@@ -66,6 +66,29 @@ describe('ShivraProvider', () => {
     expect(sources[0].headers).toBeUndefined();
   });
 
+  it('treats direct m3u8 results as HLS (not embed) with WCO referer for the proxy', async () => {
+    const m3u8 = 'https://cdn.example-cdn.net/hls/deathnote/playlist.m3u8?token=x';
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, {
+        success: true,
+        data: { streamUrl: m3u8, verified: true, verificationLevel: 'direct_media' },
+        error: null,
+      })
+    );
+
+    const sources = await provider.getEpisodeSources('1535', '1', 'dub');
+
+    expect(sources).toHaveLength(1);
+    expect(sources[0]).toMatchObject({
+      url: m3u8,
+      quality: '',
+      isM3U8: true,
+      isEmbed: false,
+      referrer: 'https://www.wcostream.tv/',
+      audio: 'dub',
+    });
+  });
+
   it('never calls the service for sub or unspecified audio', async () => {
     await expect(provider.getEpisodeSources('20', '1', 'sub')).resolves.toEqual([]);
     await expect(provider.getEpisodeSources('20', '1')).resolves.toEqual([]);
