@@ -5,7 +5,14 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from .config import ASYNC_DATABASE_URL, AGGREGATOR_SCHEMA, DB_ROLE, DB_ROLE_PASSWORD
+from .config import (
+    ALLOW_PRIVILEGED_DB_FALLBACK,
+    ASYNC_DATABASE_URL,
+    AGGREGATOR_SCHEMA,
+    DB_ROLE,
+    DB_ROLE_PASSWORD,
+    IS_PRODUCTION,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -68,44 +75,76 @@ async def _ensure_role(conn, schema: str, role: str, password: str):
         await conn.execute(text(stmt))
 
 
+def _fallback_allowed() -> bool:
+    """Dev-only privileged fallback gate (never in production)."""
+    return (not IS_PRODUCTION) and ALLOW_PRIVILEGED_DB_FALLBACK
+
+
 async def init_db():
     """Provision schema/tables via the privileged bootstrap connection, then
     switch ALL runtime access to the restricted role.
 
     Fails loudly (RuntimeError) if the restricted role cannot be created or
-    used — there is intentionally no fallback to the privileged connection.
-    Remediation: run scripts/init-db-role.sql once as a superuser.
+    used. The ONLY exception is a deliberate development escape hatch:
+    when ``AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK=1`` is set outside
+    production, runtime queries fall back to the bootstrap connection with a
+    loud warning (e.g. local dev where the bootstrap user lacks CREATEROLE).
+    Production always fails loud -- ``validate_config`` rejects the flag.
     """
     global SessionLocal
     if not ASYNC_DATABASE_URL:
         raise RuntimeError("DATABASE_URL is required (no hardcoded default)")
+    _validate_ident(DB_ROLE, "role")
+    _validate_ident(AGGREGATOR_SCHEMA, "schema")
+
+    fallback_allowed = _fallback_allowed()
+
+    admin_engine = create_async_engine(ASYNC_DATABASE_URL, echo=False, pool_pre_ping=True)
+    async with admin_engine.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {AGGREGATOR_SCHEMA}"))
+    from .models import Base
+
+    async with admin_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    def _bind(engine):
+        global SessionLocal
+        SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+    def _fallback(why: str):
+        logger.warning(
+            "PRIVILEGED DB FALLBACK ACTIVE (%s): runtime queries use the bootstrap "
+            "connection. Development-only escape hatch; unset "
+            "AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK and provision the restricted "
+            "role (scripts/init-db-role.sql) to remove this.", why,
+        )
+        _bind(admin_engine)
+
     if not DB_ROLE_PASSWORD:
+        if fallback_allowed:
+            _fallback("AGGREGATOR_DB_PASSWORD not set")
+            logger.info("Database initialized via privileged fallback (dev)")
+            return
+        await admin_engine.dispose()
         raise RuntimeError(
             "AGGREGATOR_DB_PASSWORD is required for the restricted runtime role "
             "(no silent fallback to the privileged connection)"
         )
-    _validate_ident(DB_ROLE, "role")
-    _validate_ident(AGGREGATOR_SCHEMA, "schema")
 
-    admin_engine = create_async_engine(ASYNC_DATABASE_URL, echo=False, pool_pre_ping=True)
     try:
         async with admin_engine.begin() as conn:
-            await conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {AGGREGATOR_SCHEMA}"))
-        from .models import Base
-
-        async with admin_engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        try:
-            async with admin_engine.begin() as conn:
-                await _ensure_role(conn, AGGREGATOR_SCHEMA, DB_ROLE, DB_ROLE_PASSWORD)
-        except Exception as e:
-            raise RuntimeError(
-                f"Restricted DB role '{DB_ROLE}' could not be provisioned ({type(e).__name__}). "
-                "The bootstrap user needs CREATEROLE, or run scripts/init-db-role.sql once "
-                "as a Postgres superuser. Refusing to fall back to the privileged connection."
-            ) from e
-    finally:
+            await _ensure_role(conn, AGGREGATOR_SCHEMA, DB_ROLE, DB_ROLE_PASSWORD)
+    except Exception as e:
+        if fallback_allowed:
+            _fallback(f"role provisioning failed ({type(e).__name__})")
+            logger.info("Database initialized via privileged fallback (dev)")
+            return
         await admin_engine.dispose()
+        raise RuntimeError(
+            f"Restricted DB role '{DB_ROLE}' could not be provisioned ({type(e).__name__}). "
+            "The bootstrap user needs CREATEROLE, or run scripts/init-db-role.sql once "
+            "as a Postgres superuser. Refusing to fall back to the privileged connection."
+        ) from e
 
     restricted_url = _restricted_url(ASYNC_DATABASE_URL, DB_ROLE, DB_ROLE_PASSWORD)
     restricted_engine = create_async_engine(restricted_url, echo=False, pool_pre_ping=True)
@@ -116,16 +155,20 @@ async def init_db():
                 raise RuntimeError(f"Restricted connection authenticated as {current!r}, expected {DB_ROLE!r}")
             # Probe: role must be able to read its own schema tables.
             await conn.execute(text(f"SELECT 1 FROM {AGGREGATOR_SCHEMA}.providers LIMIT 1"))
-    except RuntimeError:
-        raise
     except Exception as e:
         await restricted_engine.dispose()
+        if fallback_allowed:
+            _fallback(f"restricted role unusable ({type(e).__name__})")
+            logger.info("Database initialized via privileged fallback (dev)")
+            return
+        await admin_engine.dispose()
         raise RuntimeError(
             f"Restricted DB role '{DB_ROLE}' is not usable ({type(e).__name__}). "
             "Run scripts/init-db-role.sql as a superuser and check AGGREGATOR_DB_PASSWORD."
         ) from e
 
-    SessionLocal = async_sessionmaker(restricted_engine, expire_on_commit=False, class_=AsyncSession)
+    await admin_engine.dispose()
+    _bind(restricted_engine)
     logger.info("Database initialized via restricted role %s (schema=%s)", DB_ROLE, AGGREGATOR_SCHEMA)
 
 

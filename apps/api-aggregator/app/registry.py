@@ -142,11 +142,28 @@ class Registry:
             cb = self._cb(pid)
             p.consecutive_failures = cb.consecutive_failures
             p.circuit_state = cb.state
+            p.circuit_opened_at = (
+                datetime.utcfromtimestamp(cb.opened_at_wall) if cb.opened_at_wall else None
+            )
             await s.commit()
 
     def _to_record(self, r: Provider):
         cb = self._cb(r.id)
-        cb.state = r.circuit_state or cb.state
+        # Rehydrate a fresh breaker from persisted state (restart recovery):
+        # only when the live counter is pristine, so live mutations win.
+        if cb.consecutive_failures == 0:
+            if r.consecutive_failures:
+                cb.consecutive_failures = r.consecutive_failures
+            if r.circuit_state == "open" and r.circuit_opened_at is not None and cb.state == "closed":
+                import calendar
+                import time as _time
+
+                wall = calendar.timegm(r.circuit_opened_at.timetuple())
+                elapsed = _time.time() - wall
+                if elapsed < cb.cooldown_seconds:
+                    cb.state = "open"
+                    cb.opened_at = _time.monotonic() - elapsed
+                    cb.opened_at_wall = wall
         return {
             "id": r.id,
             "name": r.name,

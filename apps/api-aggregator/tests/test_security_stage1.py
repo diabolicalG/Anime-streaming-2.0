@@ -17,6 +17,8 @@ STRONG = {
     "CORS_ALLOW_ORIGINS": "https://app.example.com",
     "DATABASE_URL": "postgresql://bootstrap:bootstrap@localhost:5432/appdb?schema=public",
     "AGGREGATOR_PORT": "0",
+    # Empty wins over any local .env value (dotenv never overrides existing env)
+    "AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK": "",
 }
 
 

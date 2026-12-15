@@ -1,43 +1,91 @@
+import logging
 import time
 from collections import defaultdict
 
+import redis.asyncio as redis_async
 from fastapi import APIRouter, HTTPException, Request
 
+from ..config import REDIS_URL
 from ..schemas import LoginRequest, RefreshRequest
 from ..auth import authenticate, issue_tokens, decode_token, get_users
 from ..security import create_access_token
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-# Lightweight in-memory login throttling: >=5 failures / 5 min per
-# (username, client IP) -> 429. Reset on success. (Single-process; the
-# platform runs as one instance.)
-_failures: dict = defaultdict(list)
+# Login throttling: >=5 failures / 5 min per (username, client IP) -> 429.
+# Backed by Redis (shared across instances); falls back to in-memory with a
+# loud one-time warning if Redis is unavailable.
 _MAX_FAILS = 5
 _WINDOW_SECONDS = 300
 
+_redis = None
+_redis_warned = False
+_failures: dict = defaultdict(list)
 
-def _throttled(key: str) -> bool:
+
+def _get_redis():
+    global _redis
+    if _redis is None:
+        _redis = redis_async.from_url(REDIS_URL, decode_responses=True)
+    return _redis
+
+
+def _warn_redis_unavailable():
+    global _redis_warned
+    if not _redis_warned:
+        _redis_warned = True
+        logger.warning("Redis unavailable for login throttling; falling back to in-memory counters (per-process)")
+
+
+def _throttled_mem(key: str) -> bool:
     now = time.time()
     hits = [t for t in _failures.get(key, []) if now - t < _WINDOW_SECONDS]
     _failures[key] = hits
     return len(hits) >= _MAX_FAILS
 
 
-def _record_failure(key: str):
+def _record_failure_mem(key: str):
     _failures[key].append(time.time())
+
+
+async def _throttled(key: str) -> bool:
+    try:
+        val = await _get_redis().get(f"authfail:{key}")
+        return val is not None and int(val) >= _MAX_FAILS
+    except Exception:
+        _warn_redis_unavailable()
+        return _throttled_mem(key)
+
+
+async def _record_failure(key: str):
+    try:
+        n = await _get_redis().incr(f"authfail:{key}")
+        if n == 1:
+            await _get_redis().expire(f"authfail:{key}", _WINDOW_SECONDS)
+    except Exception:
+        _warn_redis_unavailable()
+        _record_failure_mem(key)
+
+
+async def _clear_failures(key: str):
+    _failures.pop(key, None)
+    try:
+        await _get_redis().delete(f"authfail:{key}")
+    except Exception:
+        _warn_redis_unavailable()
 
 
 @router.post("/login")
 async def login(body: LoginRequest, request: Request):
     key = f"{body.username}|{request.client.host if request.client else '?'}"
-    if _throttled(key):
+    if await _throttled(key):
         raise HTTPException(status_code=429, detail="Too many failed login attempts; try again later")
     u = authenticate(body.username, body.password)
     if not u:
-        _record_failure(key)
+        await _record_failure(key)
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    _failures.pop(key, None)
+    await _clear_failures(key)
     access, refresh = issue_tokens(body.username)
     return {"accessToken": access, "refreshToken": refresh, "tokenType": "bearer"}
 

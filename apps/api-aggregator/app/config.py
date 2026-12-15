@@ -50,6 +50,11 @@ AGGREGATOR_SCHEMA = env("AGGREGATOR_SCHEMA", "api_aggregator")
 DB_ROLE = env("AGGREGATOR_DB_ROLE", "api_aggregator_role")
 # Password for the restricted runtime role. No default — set via env/.env.
 DB_ROLE_PASSWORD = env("AGGREGATOR_DB_PASSWORD")
+# Dev-only escape hatch: when the bootstrap user cannot provision the
+# restricted role (e.g. local `warren` lacking CREATEROLE), allow running
+# runtime queries over the privileged connection. NEVER honored in
+# production (validate_config rejects it). Default off.
+ALLOW_PRIVILEGED_DB_FALLBACK = env("AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK") == "1"
 DISCOVERY_INTERVAL_SECONDS = int(env("DISCOVERY_INTERVAL_SECONDS", "60"))
 HEALTH_CHECK_INTERVAL_SECONDS = int(env("HEALTH_CHECK_INTERVAL_SECONDS", "30"))
 DEFAULT_PROVIDER_TIMEOUT_MS = int(env("DEFAULT_PROVIDER_TIMEOUT_MS", "5000"))
@@ -109,6 +114,11 @@ def validate_config():
     if SECRET_KEY == JWT_SECRET:
         raise RuntimeError("AGGREGATOR_SECRET_KEY and JWT_SECRET must be different values")
     _require_strong(DB_ROLE_PASSWORD, "AGGREGATOR_DB_PASSWORD", 16)
+    if ALLOW_PRIVILEGED_DB_FALLBACK:
+        raise RuntimeError(
+            "AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK must not be set in production "
+            "(privileged-connection fallback is a development-only escape hatch)"
+        )
     if not CORS_ALLOW_ORIGINS or "*" in CORS_ALLOW_ORIGINS:
         raise RuntimeError("CORS_ALLOW_ORIGINS must list explicit trusted origins in production (wildcard is not allowed)")
     admin_pw = env("AGGREGATOR_ADMIN_PASSWORD")

@@ -8,7 +8,8 @@ class CircuitBreaker:
         self.cooldown_seconds = cooldown_seconds
         self.state = "closed"  # closed, open, half-open
         self.consecutive_failures = 0
-        self.opened_at = None
+        self.opened_at = None  # monotonic timestamp (runtime timing)
+        self.opened_at_wall = None  # time.time() timestamp (persisted to DB)
         # In half-open state exactly one probe request may be admitted per
         # recovery cycle; subsequent requests are rejected until the probe
         # resolves (prevents thundering herds on recovery).
@@ -18,6 +19,7 @@ class CircuitBreaker:
         self.consecutive_failures = 0
         self.state = "closed"
         self.opened_at = None
+        self.opened_at_wall = None
         self._probe_consumed = False
 
     def record_failure(self):
@@ -25,6 +27,7 @@ class CircuitBreaker:
         if self.consecutive_failures >= self.failure_threshold:
             self.state = "open"
             self.opened_at = time.monotonic()
+            self.opened_at_wall = time.time()
             self._probe_consumed = False
 
     def allow_request(self) -> bool:

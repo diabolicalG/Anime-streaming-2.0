@@ -263,7 +263,11 @@ class CookieSessionAdapter(RestAdapter):
         self._follow_redirects = True
         self._signed_in = False
         self._sign_in_attempted = False
+        self._sign_in_last_attempt = 0.0
         self._sign_in_lock = asyncio.Lock()
+        # Minimum seconds between sign-in retries after a failure (avoids
+        # hammering the login endpoint, but allows eventual recovery).
+        self._sign_in_retry_seconds = float(self.config.get("sign_in_retry_interval_seconds", 60))
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -273,15 +277,17 @@ class CookieSessionAdapter(RestAdapter):
         return self._client
 
     async def _sign_in(self, client: httpx.AsyncClient) -> bool:
-        """Attempt sign-in once, concurrency-safe. Returns whether authenticated."""
+        """Attempt sign-in, concurrency-safe. Returns whether authenticated."""
         if self._signed_in:
             return True
         async with self._sign_in_lock:
             if self._signed_in:
                 return True
-            if self._sign_in_attempted and not self._signed_in:
+            # Back off after failed attempts; retry once the interval passes.
+            if self._sign_in_attempted and (time.monotonic() - self._sign_in_last_attempt) < self._sign_in_retry_seconds:
                 return False
             self._sign_in_attempted = True
+            self._sign_in_last_attempt = time.monotonic()
             login_path = self.config.get("login_path")
             username = self.secrets.get("username")
             password = self.secrets.get("password")
@@ -316,6 +322,7 @@ class CookieSessionAdapter(RestAdapter):
         if resp["status"] == 401 and self._signed_in:
             self._signed_in = False
             self._sign_in_attempted = False
+            self._sign_in_last_attempt = 0.0
             reauthed = await self._sign_in(client)
             if reauthed:
                 h = {**(headers or {}), **self.get_auth_headers()}
