@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useRef, useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Play, Info, ChevronLeft, ChevronRight } from 'lucide-react';
-import { api } from '../services/api';
+import { api, fetchPopular, type PopularityWindow } from '../services/api';
 import { anilistApi } from '../services/anilist';
 import { AnimeCard } from '../components/ui/AnimeCard';
 import { AnimeRail } from '../components/ui/AnimeRail';
@@ -213,15 +213,13 @@ export default function HomePage() {
   const newMedia = allMedia.slice(0, 8);
   const completedMedia = justCompleted.data?.media?.slice(0, 8) ?? [];
 
-  // ---- TOP ANIME (Issue 5) ----
-  const topMedia = useMemo(() => {
-    const seen = new Set<number>(shownIds);
-    trendingMedia.forEach((m) => seen.add(m.id));
-    return [...allMedia]
-      .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
-      .filter((m) => !seen.has(m.id))
-      .slice(0, 10);
-  }, [allMedia, shownIds, trendingMedia]);
+  // ---- TOP ANIME with Day/Week/Month tabs (backend time-windowed popularity) ----
+  const [popularityWindow, setPopularityWindow] = useState<PopularityWindow>('all');
+  const popularQuery = useQuery({
+    queryKey: ['popular', popularityWindow, 1, 20],
+    queryFn: () => fetchPopular(popularityWindow, 1, 20),
+    staleTime: 30 * 60 * 1000,
+  });
 
   return (
     <div className="kuro-page">
@@ -465,42 +463,66 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* ===== TOP ANIME ===== */}
-        {topMedia.length > 0 && (
+        {/* ===== TOP ANIME with Day/Week/Month tabs ===== */}
+        {popularQuery.isLoading ? (
+          <RowSkeleton title="Top Anime" eyebrow="TOP" count={10} />
+        ) : popularQuery.isError ? (
+          <PageError
+            message="Unable to load top anime. Try again."
+            retry={() => void popularQuery.refetch()}
+          />
+        ) : (
           <section className="kuro-section" style={{ marginBottom: 28 }}>
-            <SectionHead eyebrow="TOP ANIME" title="Top Anime" />
+            <SectionHead eyebrow="TOP ANIME" title="Top Anime">
+              <div className="kuro-tabs">
+                {(['all', 'day', 'week', 'month'] as const).map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    className={popularityWindow === w ? 'is-active' : ''}
+                    onClick={() => setPopularityWindow(w)}
+                  >
+                    {w.charAt(0).toUpperCase() + w.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </SectionHead>
             <div className="kuro-card-grid kuro-rail">
-              {topMedia.map((media, index) => (
+              {popularQuery.data?.items.map((item, index) => (
                 <article
-                  key={media.id}
+                  key={item.anilistId}
                   className="kuro-card kuro-card-ranked kuro-card-compact"
                 >
-                  <a href={`/anime/${media.id}`} className="block">
+                  <a href={`/anime/${item.anilistId}`} className="block">
                     <div className="kuro-card-art">
-                      <img
-                        src={media.coverImage?.large || media.coverImage?.medium}
-                        alt={media.title.userPreferred}
-                        loading="lazy"
-                      />
+                      {item.image && (
+                        <img
+                          src={item.image}
+                          alt={item.title}
+                          loading="lazy"
+                        />
+                      )}
                       <div className="kuro-card-scrim" />
                       <span className="kuro-card-rank">#{index + 1}</span>
-                      <span className="kuro-card-badge">{media.format}</span>
-                      {media.averageScore ? (
+                      <span className="kuro-card-badge">TV</span>
+                      {item.viewCountInWindow > 0 && (
                         <span className="kuro-card-score">
-                          ★ {(media.averageScore / 10).toFixed(1)}
+                          ★ {item.viewCountInWindow} views
                         </span>
-                      ) : null}
+                      )}
                     </div>
                     <div className="kuro-card-body">
-                      <h3>{media.title.english || media.title.romaji || media.title.userPreferred}</h3>
-                      <p>
-                        {media.episodes ?? '—'} episodes ·
-                        {media.status.replace(/_/g, ' ')}
-                      </p>
+                      <h3>{item.title}</h3>
+                      <p>{item.viewCount} total views</p>
                     </div>
                   </a>
                 </article>
               ))}
+              {popularQuery.data?.items.length === 0 && (
+                <p className="kuro-page-copy" style={{ textAlign: 'center', color: 'var(--kuro-muted)' }}>
+                  No popular titles for this period yet. Start watching to build the rankings.
+                </p>
+              )}
             </div>
           </section>
         )}

@@ -132,3 +132,92 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/* ------------------------------------------------------------------ */
+/* Comments                                                           */
+/* ------------------------------------------------------------------ */
+
+export interface Comment {
+  id: string;
+  userId: string;
+  animeId: number;
+  episodeNumber: number | null;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  user: {
+    id: string;
+    username: string;
+    avatarUrl: string | null;
+  };
+}
+
+export interface CommentsResponse {
+  success: true;
+  data: {
+    comments: Comment[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export interface CreateCommentRequest {
+  content: string;
+  episodeNumber?: number;
+}
+
+export interface CreateCommentResponse {
+  success: true;
+  data: Comment;
+}
+
+/** List comments for an anime. */
+export async function listComments(animeId: number, page = 1, limit = 20) {
+  const res = await api.get<CommentsResponse>(`/api/anime/${animeId}/comments`, {
+    params: { page, limit },
+  });
+  return res.data.data;
+}
+
+/** Create a comment on an anime (requires auth). */
+export async function createComment(animeId: number, input: CreateCommentRequest) {
+  const res = await api.post<CreateCommentResponse>(`/api/anime/${animeId}/comments`, input);
+  return res.data.data;
+}
+
+/* ------------------------------------------------------------------ */
+/* Popularity                                                         */
+/* ------------------------------------------------------------------ */
+
+export type PopularityWindow = 'day' | 'week' | 'month' | 'all';
+
+export interface PopularAnimeItem {
+  id: number;
+  anilistId: number;
+  title: string;
+  image: string | null;
+  viewCount: number;
+  viewCountInWindow: number;
+}
+
+export interface PopularResponse {
+  success: true;
+  data: {
+    items: PopularAnimeItem[];
+    total: number;
+    page: number;
+    perPage: number;
+    totalPages: number;
+    window: PopularityWindow;
+  };
+}
+
+/** Fetch time-windowed popular anime. */
+export async function fetchPopular(window: PopularityWindow = 'all', page = 1, perPage = 20) {
+  const res = await api.get<PopularResponse>('/api/anime/popular', {
+    params: { window, page, perPage },
+  });
+  return res.data.data;
+}

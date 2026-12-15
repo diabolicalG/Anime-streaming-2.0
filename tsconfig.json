@@ -9,10 +9,9 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "baseUrl": ".",
     "paths": {
-      "@anime-streaming/backend/*": ["apps/backend/src/*"],
-      "@anime-streaming/frontend/*": ["apps/frontend/src/*"]
+      "@anime-streaming/backend/*": ["./apps/backend/src/*"],
+      "@anime-streaming/frontend/*": ["./apps/frontend/src/*"]
     }
   },
   "exclude": ["node_modules", "dist"]

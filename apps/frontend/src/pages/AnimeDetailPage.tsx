@@ -23,6 +23,7 @@ import { PlayerControlsBar } from '../components/ui/PlayerControlsBar';
 import { EpisodeGrid } from '../components/ui/EpisodeGrid';
 import { RelatedRail } from '../components/ui/RelatedRail';
 import { CountdownTimer } from '../components/ui/CountdownTimer';
+import { CommentSection } from '../components/ui/CommentSection';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useIsCompact } from '../hooks/useIsCompact';
 import { useAudioPreference } from '../hooks/useAudioPreference';
@@ -606,6 +607,8 @@ export default function AnimeDetailPage() {
                   </div>
                 </section>
               )}
+
+              <CommentSection animeId={id} episodeNumber={selectedEpisode} />
             </div>
 
             {/* RIGHT COLUMN - EPISODES SIDEBAR */}

@@ -311,6 +311,15 @@ export const animeController = {
       throw audioFilteredEmptyError(resolution.sources, audio);
     }
 
+    // Track view for popularity ranking (fire-and-forget, non-blocking).
+    const dbAnime = await prisma.anime.findUnique({ where: { anilistId }, select: { id: true } });
+    if (dbAnime) {
+      void prisma.$transaction([
+        prisma.anime.update({ where: { id: dbAnime.id }, data: { viewCount: { increment: 1 } } }),
+        prisma.viewEvent.create({ data: { animeId: dbAnime.id } }),
+      ]).catch(() => undefined);
+    }
+
     res.json({ success: true, data: withProxyUrls(sources) });
   },
 
@@ -678,6 +687,68 @@ export const animeController = {
     const result = await anilistService.getRecommendations(anilistId);
     await anilistRecommendationsCache.set(cacheKey, result, 6 * 60 * 60);
     res.json({ success: true, data: result });
+  },
+
+  async getPopular(req: Request, res: Response) {
+    const windowSchema = z.enum(['day', 'week', 'month', 'all']);
+    const window = windowSchema.parse(req.query.window);
+    const page = z.coerce.number().int().positive().default(1).parse(req.query.page);
+    const perPage = z.coerce.number().int().min(1).max(100).default(20).parse(req.query.perPage);
+    const skip = (page - 1) * perPage;
+
+    let windowStart: Date | undefined;
+    if (window === 'day') windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    else if (window === 'week') windowStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    else if (window === 'month') windowStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+    const where = windowStart ? { viewedAt: { gte: windowStart } } : {};
+
+    const viewCounts = await prisma.viewEvent.groupBy({
+      by: ['animeId'],
+      where,
+      _count: { id: true },
+      orderBy: { _count: { id: 'desc' } },
+      skip,
+      take: perPage,
+    });
+
+    if (viewCounts.length === 0) {
+      return res.json({
+        success: true,
+        data: { items: [], total: 0, page, perPage, totalPages: 0, window },
+      });
+    }
+
+    const animeIds = viewCounts.map((vc) => vc.animeId);
+    const animes = await prisma.anime.findMany({
+      where: { id: { in: animeIds } },
+      select: { id: true, anilistId: true, title: true, image: true, viewCount: true },
+    });
+
+    const viewCountMap = new Map(viewCounts.map((vc) => [vc.animeId, vc._count.id]));
+    const items = animes
+      .map((a) => ({
+        ...a,
+        viewCountInWindow: viewCountMap.get(a.id) ?? 0,
+      }))
+      .sort((a, b) => (b.viewCountInWindow ?? 0) - (a.viewCountInWindow ?? 0));
+
+    const total = await prisma.viewEvent.groupBy({
+      by: ['animeId'],
+      where,
+    }).then((rows) => rows.length);
+
+    res.json({
+      success: true,
+      data: {
+        items,
+        total,
+        page,
+        perPage,
+        totalPages: Math.ceil(total / perPage),
+        window,
+      },
+    });
   },
 
   async resolveProviderId(req: Request, res: Response) {

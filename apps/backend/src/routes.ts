@@ -3,6 +3,7 @@ import { authController } from './controllers/authController';
 import { animeController } from './controllers/animeController';
 import { authMiddleware } from './middleware/auth';
 import userRoutes from './routes/user';
+import commentRoutes from './routes/comments';
 import movieboxRoutes from './providers/moviebox/moviebox.routes';
 import discoveryRoutes from './routes/discovery';
 import aggregatorRoutes from './routes/aggregator';
@@ -50,5 +51,9 @@ router.get('/anime/:id/episodes/:episode/sources', animeController.getEpisodeSou
 router.get('/anime/anilist/:id/episodes/:episode/sources', animeController.getAnilistEpisodeSources);
 router.get('/anime/anilist/:id/recommendations', animeController.getRecommendations);
 router.get('/anime/anilist/:id/resolve', animeController.resolveProviderId);
+router.get('/anime/popular', animeController.getPopular);
+
+// Comments (auth-gated create, public read)
+router.use('/anime', commentRoutes);
 
 export default router;

@@ -2568,7 +2568,47 @@
     .kuro-view-btn { padding: 0 10px; font-size: 11px; min-height: 32px; }
   }
   }
-  
+
+  /* ===== Comment Section ===== */
+  .kuro-comments-section { margin-top: 28px; border-top: 1px solid var(--kuro-border); padding-top: 24px; }
+  .kuro-comments-section--compact { margin-top: 20px; padding-top: 16px; }
+  .kuro-comments-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .kuro-comments-title { display: flex; align-items: center; gap: 8px; }
+  .kuro-comments-title h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
+  .kuro-comments-list { display: flex; flex-direction: column; gap: 14px; }
+  .kuro-comment-item { display: flex; gap: 10px; }
+  .kuro-comment-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .kuro-comment-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--kuro-surface-2); border: 1px solid var(--kuro-border); display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
+  .kuro-comment-avatar-img { width: 100%; height: 100%; object-fit: cover; }
+  .kuro-comment-avatar-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; color: var(--kuro-accent-2); }
+  .kuro-comment-meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .kuro-comment-author { font-weight: 700; font-size: 13px; color: #fff; }
+  .kuro-comment-time { font-size: 11px; color: var(--kuro-muted-2); }
+  .kuro-comment-episode { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--kuro-muted); }
+  .kuro-comment-body { font-size: 13px; line-height: 1.5; color: var(--kuro-text); margin: 0; }
+  .kuro-comments-empty { font-size: 13px; }
+  .kuro-comments-loading { font-size: 13px; color: var(--kuro-muted); }
+  .kuro-comments-error { font-size: 13px; color: #f44356; }
+  .kuro-comment-form { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+  .kuro-comment-form-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--kuro-surface-2); border: 1px solid var(--kuro-border); display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
+  .kuro-comment-form-input { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .kuro-comment-textarea { width: 100%; min-height: 72px; padding: 10px 12px; border: 1px solid var(--kuro-border); border-radius: 10px; color: #fff; background: var(--kuro-surface-2); font: inherit; font-size: 13px; resize: vertical; }
+  .kuro-comment-textarea:focus { outline: none; border-color: var(--kuro-accent); box-shadow: var(--kuro-focus); }
+  .kuro-comment-textarea::placeholder { color: var(--kuro-muted-2); }
+  .kuro-comment-form-actions { display: flex; align-items: flex-end; gap: 8px; }
+  .kuro-comment-form-cancel { min-height: 34px; padding: 0 12px; border: 1px solid var(--kuro-border); border-radius: 10px; background: transparent; color: var(--kuro-muted); font-size: 13px; cursor: pointer; }
+  .kuro-comment-form-cancel:hover:not(:disabled) { color: #fff; border-color: var(--kuro-border-strong); background: rgba(255,255,255,.04); }
+  .kuro-comment-form-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
+  .kuro-comment-form-submit { min-height: 34px; padding: 0 14px; }
+  .kuro-comments-login-prompt { font-size: 13px; }
+  .kuro-spin { display: inline-block; animation: kuro-spin 1s linear infinite; }
+
+  @media (max-width: 820px) {
+    .kuro-comments-section { margin-top: 20px; padding-top: 16px; }
+    .kuro-comment-form { flex-direction: column; }
+    .kuro-comment-form-avatar { align-self: flex-start; margin-top: 2px; }
+  }
+
   /* Video.js overrides — outside layers so they reliably beat utilities */
 .video-js { border-radius: 12px; overflow: hidden; }
 .video-js .vjs-control-bar { background: rgba(13,15,21,.92); backdrop-filter: blur(12px); }
