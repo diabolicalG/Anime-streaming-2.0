@@ -22,5 +22,6 @@ dist-ssr/
 .netlify
 .aider*
 apps/kuhi-api/.venv/
+apps/shivra-api/.venv/
 __pycache__/
 test-results/

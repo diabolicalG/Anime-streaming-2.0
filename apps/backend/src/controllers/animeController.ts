@@ -109,6 +109,9 @@ function withProxyUrls(sources: StreamSource[]): StreamSource[] {
   if (sources.length === 0) return sources;
 
   return sources.map((s) => {
+    // Embed pages are played directly in a sandboxed iframe by the
+    // frontend; never route them through the /api/stream media proxy.
+    if (s.isEmbed) return s;
     // Build a header bundle from the source's referrer + headers.
     // The proxy needs Referer AND X-Embed (Settlar requires both).
     const bundle: {
@@ -439,7 +442,7 @@ export const animeController = {
         }
       }
 
-      for (const name of ['consumet', 'miruro', 'kuhi'] as const) {
+      for (const name of ['consumet', 'miruro', 'kuhi', 'shivra'] as const) {
         const provider = providerRegistry.getProvider(name);
         if (!provider) continue;
 
@@ -558,7 +561,7 @@ export const animeController = {
       }
     }
 
-    for (const name of ['miruro', 'kuhi', 'consumet'] as const) {
+    for (const name of ['miruro', 'kuhi', 'consumet', 'shivra'] as const) {
       const provider = providerRegistry.getProvider(name);
       if (!provider) continue;
 
@@ -595,7 +598,7 @@ export const animeController = {
         if (!epId && name === 'consumet') {
           epId = await liveConsumetEpisodeId(pid, epNum);
         }
-        if (!epId && (name === 'kuhi' || name === 'miruro')) {
+        if (!epId && (name === 'kuhi' || name === 'miruro' || name === 'shivra')) {
           epId = String(epNum);
         }
       }

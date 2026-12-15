@@ -2,6 +2,8 @@ export interface StreamSource {
   url: string;
   quality: string;
   isM3U8: boolean;
+  /** Embed page (e.g. Shivra/WCOStream) — play in sandboxed iframe, not HLS. */
+  isEmbed?: boolean;
   headers?: Record<string, string>;
   subtitles?: SubtitleTrack[];
   referrer?: string;

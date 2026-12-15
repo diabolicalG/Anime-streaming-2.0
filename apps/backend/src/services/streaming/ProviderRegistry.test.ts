@@ -481,3 +481,68 @@ describe('ProviderRegistry - getAnimeInfoWithFallback targeting', () => {
     expect(miruroInfo).not.toHaveBeenCalled();
   });
 });
+
+describe('ProviderRegistry - shivra dub embed fallback (last resort)', () => {
+  const embedSource = {
+    url: 'https://embed.wcostream.com/inc/embed/index.php?file=x.flv',
+    quality: '',
+    isM3U8: false,
+    isEmbed: true,
+    subtitles: [],
+    audio: 'dub',
+    sourceLabel: 'Shivra embed',
+  } as any;
+
+  const originals = new Map<string, unknown>();
+
+  function stubSources(name: string, impl: () => Promise<any>) {
+    const p: any = providerRegistry.getProvider(name as any);
+    if (!p) throw new Error(`provider ${name} not registered`);
+    originals.set(name, p.getEpisodeSources);
+    p.getEpisodeSources = vi.fn(impl);
+    return p.getEpisodeSources as ReturnType<typeof vi.fn>;
+  }
+
+  beforeEach(() => {
+    mappingService.resolveProviderId = vi.fn().mockResolvedValue(null);
+    mappingService.invalidateMapping = vi.fn().mockResolvedValue(undefined) as any;
+    originals.clear();
+  });
+
+  afterEach(() => {
+    for (const [name, fn] of originals) {
+      (providerRegistry.getProvider(name as any) as any).getEpisodeSources = fn;
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('reaches shivra only after every HLS provider fails (dub)', async () => {
+    const order: string[] = [];
+    for (const name of ['consumet', 'anivexa', 'kuhi', 'miruro'] as const) {
+      stubSources(name, async () => { order.push(name); throw new Error('upstream down'); });
+    }
+    const shivraSources = stubSources('shivra', async () => {
+      order.push('shivra');
+      return [embedSource];
+    });
+
+    const sources = await providerRegistry.getEpisodeSourcesWithFallback('21', '1', 'dub');
+
+    expect(sources).toEqual([embedSource]);
+    expect(shivraSources).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['consumet', 'anivexa', 'kuhi', 'miruro', 'shivra']);
+  });
+
+  it('does not fall through to later providers once an HLS provider succeeds', async () => {
+    stubSources('consumet', async () => { throw new Error('down'); });
+    stubSources('anivexa', async () => [
+      { url: 'https://cdn.example/a.m3u8', quality: '720p', isM3U8: true, audio: 'dub' },
+    ]);
+    const shivraSources = stubSources('shivra', async () => [embedSource]);
+
+    const sources = await providerRegistry.getEpisodeSourcesWithFallback('21', '1', 'dub');
+
+    expect(sources[0].url).toContain('cdn.example');
+    expect(shivraSources).not.toHaveBeenCalled();
+  });
+});

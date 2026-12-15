@@ -16,6 +16,7 @@ services:
       - KUHI_API_URL=http://kuhi:8000
       - MIRURO_API_URL=http://miruro:8001
       - MOVIEBOX_API_URL=http://moviebox:8002
+      - SHIVRA_API_URL=http://shivra:8005
       - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS}
       - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS}
     volumes: []
@@ -27,6 +28,7 @@ services:
       - kuhi
       - miruro
       - moviebox
+      - shivra
     deploy:
       resources:
         limits:
@@ -63,6 +65,13 @@ services:
       context: .
       dockerfile: docker/moviebox.Dockerfile
     expose: ["8002"]
+    restart: always
+
+  shivra:
+    build:
+      context: ./apps/shivra-api
+      dockerfile: Dockerfile
+    expose: ["8005"]
     restart: always
 
   frontend:

@@ -19,6 +19,7 @@ import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
 import { useHls } from './useHls';
+import { EmbedPlayer } from './EmbedPlayer';
 import { useMobilePlayer } from '../../hooks/useMobilePlayer';
 
 interface VideoPlayerProps {
@@ -46,7 +47,7 @@ const QUALITY_HEIGHTS: Record<string, number> = {
 
 const ICON_SIZE = 20;
 
-export function VideoPlayer({
+function VideoPlayerHls({
   source,
   onReady,
   onError,
@@ -1209,4 +1210,16 @@ export function VideoPlayer({
       )}
     </div>
   );
+}
+
+/**
+ * Entry point used by pages. Embed sources (Shivra/WCOStream fallback) are
+ * played in the separate sandboxed-iframe EmbedPlayer; everything else
+ * goes through the HLS/file VideoPlayerHls above.
+ */
+export function VideoPlayer(props: VideoPlayerProps) {
+  if (props.source?.isEmbed) {
+    return <EmbedPlayer source={props.source} />;
+  }
+  return <VideoPlayerHls {...props} />;
 }

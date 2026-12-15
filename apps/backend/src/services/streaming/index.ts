@@ -3,6 +3,7 @@ import { ConsumetProvider } from './ConsumetProvider';
 import { AnivexaProvider } from './AnivexaProvider';
 import { KuhiProvider } from './KuhiProvider';
 import { MiruroProvider } from './MiruroProvider';
+import { ShivraProvider } from './ShivraProvider';
 import { env } from '../../config/env';
 import {
   searchCache,
@@ -21,7 +22,8 @@ type ProviderInstance =
   | ConsumetProvider
   | AnivexaProvider
   | KuhiProvider
-  | MiruroProvider;
+  | MiruroProvider
+  | ShivraProvider;
 
 class ProviderRegistry {
   private providers: Map<ProviderName, ProviderInstance> = new Map();
@@ -42,6 +44,10 @@ class ProviderRegistry {
     if (env.MIRURO_ENABLED) {
       this.providers.set('miruro', new MiruroProvider(env.MIRURO_API_URL));
     }
+
+    // Dub-only embed fallback (lowest priority): reached only after every
+    // HLS provider fails. Internal service on 127.0.0.1:8005 locally.
+    this.providers.set('shivra', new ShivraProvider(env.SHIVRA_API_URL));
 
     this.initialized = true;
   }

@@ -198,3 +198,27 @@ describe('VideoPlayer central play button', () => {
     }
   });
 });
+
+describe('VideoPlayer embed routing', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders the sandboxed embed player (not HLS) for isEmbed sources', () => {
+    render(
+      <VideoPlayer
+        source={{
+          url: 'https://embed.wcostream.com/inc/embed/index.php?file=x.flv',
+          quality: '',
+          isM3U8: false,
+          isEmbed: true,
+          audio: 'dub',
+        }}
+      />
+    );
+
+    expect(screen.getByTestId('embed-player')).toBeTruthy();
+    expect(screen.getByTitle('Stream embed')).toBeTruthy();
+    expect(document.querySelector('video')).toBeNull();
+  });
+});

@@ -93,3 +93,4 @@ jobs:
           python -m py_compile apps/kuhi-api/src/main.py apps/kuhi-api/src/stealth_client.py
           python -m py_compile "Miruro API/api.py"
           python -m py_compile moviebox-mobile-api/moviebox_api_server.py
+          python -m py_compile apps/shivra-api/main.py

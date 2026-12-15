@@ -29,6 +29,7 @@ const schema = z.object({
   KUHI_API_URL: z.string().url().default('http://localhost:8000'),
   MIRURO_API_URL: z.string().url().default('http://localhost:8001'),
   MOVIEBOX_API_URL: z.string().url().default('http://localhost:8002'),
+  SHIVRA_API_URL: z.string().url().default('http://127.0.0.1:8005'),
   MOVIEBOX_DETAIL_TIMEOUT_MS: z.coerce.number().default(30000),
   MOVIEBOX_CATALOGUE_TIMEOUT_MS: z.coerce.number().default(15000),
   MOVIEBOX_RETRY_MAX_ATTEMPTS: z.coerce.number().default(3),

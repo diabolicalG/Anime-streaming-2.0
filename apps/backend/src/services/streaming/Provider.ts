@@ -1,4 +1,4 @@
-export const PROVIDER_NAMES = ['consumet', 'anivexa', 'kuhi', 'miruro'] as const;
+export const PROVIDER_NAMES = ['consumet', 'anivexa', 'kuhi', 'miruro', 'shivra'] as const;
 
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 
@@ -13,6 +13,12 @@ export interface StreamSource {
   url: string;
   quality: string;
   isM3U8: boolean;
+  /**
+   * True when `url` is an embed page (e.g. Shivra/WCOStream), not a media
+   * file. Embeds are played in a sandboxed iframe, never through the HLS
+   * player or the /api/stream proxy.
+   */
+  isEmbed?: boolean;
   headers?: Record<string, string>;
   subtitles?: SubtitleTrack[];
   referrer?: string;

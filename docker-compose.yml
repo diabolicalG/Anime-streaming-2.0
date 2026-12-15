@@ -75,6 +75,16 @@ services:
     expose: ["8002"]
     restart: unless-stopped
 
+  shivra:
+    build:
+      context: ./apps/shivra-api
+      dockerfile: Dockerfile
+    container_name: anime_shivra
+    # Internal only: reachable from the backend over the compose network,
+    # never published to the host (embeds are dub fallback content).
+    expose: ["8005"]
+    restart: unless-stopped
+
   backend:
     build:
       context: .
@@ -97,6 +107,7 @@ services:
       - KUHI_API_URL=http://kuhi:8000
       - MIRURO_API_URL=http://miruro:8001
       - MOVIEBOX_API_URL=http://moviebox:8002
+      - SHIVRA_API_URL=http://shivra:8005
       - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS:-media.settlar.io,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz,hls.krussdomi.com,playeng.animeapps.top}
       - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS:-krussdomi.com,playeng.animeapps.top,embed.settlar.io,settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz,media.settlar.io}
       - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-900000}
@@ -118,6 +129,8 @@ services:
       miruro:
         condition: service_started
       moviebox:
+        condition: service_started
+      shivra:
         condition: service_started
     # Sidecars run as their own services in compose; backend container only
     # runs the API server + sync scheduler.

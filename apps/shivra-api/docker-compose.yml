@@ -5,8 +5,9 @@ services:
       dockerfile: Dockerfile
     image: shivra-api:latest
     restart: unless-stopped
-    ports:
-      - "8005:8005"
+    # Internal only: no published host port.
+    expose:
+      - "8005"
     environment:
       PORT: 8005
       HOST: 0.0.0.0
