@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import PORT, REDIS_URL, CACHE_DEFAULT_TTL_SECONDS, HEALTH_CHECK_INTERVAL_SECONDS
+from app.config import PORT, REDIS_URL, CACHE_DEFAULT_TTL_SECONDS, HEALTH_CHECK_INTERVAL_SECONDS, CORS_ALLOW_ORIGINS, validate_config
 from app.logging_config import setup_logging
 from app.db import init_db
 from app.registry import Registry
@@ -33,6 +33,9 @@ def check_port(port: int):
         s.close()
 
 
+# Fail loudly on missing/weak configuration before anything else runs.
+validate_config()
+
 # Port conflict detection at import time (before uvicorn binds)
 check_port(PORT)
 
@@ -53,6 +56,9 @@ async def lifespan(app: FastAPI):
     logger.info("Platform started on port %s", PORT)
     yield
     health_task.cancel()
+    eng = get_engine()
+    if eng is not None:
+        await eng.close_adapters()
     await cache.close()
     await rl.close()
 
@@ -61,10 +67,10 @@ app = FastAPI(title="Universal API Aggregation & Management Platform", lifespan=
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=CORS_ALLOW_ORIGINS,
+    allow_credentials=bool(CORS_ALLOW_ORIGINS) and "*" not in CORS_ALLOW_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(auth.router)

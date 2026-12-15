@@ -13,9 +13,10 @@ NOTE: the running backend currently does not mount its sync router
 import os
 import logging
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from .providers import get_registry
+from .providers import get_registry, require_auth
+from ..security import redact
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["sync"])
@@ -38,7 +39,7 @@ async def _proxy(path: str, params: dict = None) -> dict:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             r = await client.get(url, params=params or {})
     except Exception as e:
-        return {"available": False, "backend": base, "detail": f"backend unreachable: {e}"}
+        return {"available": False, "backend": base, "detail": f"backend unreachable: {redact(str(e))}"}
     if r.status_code == 404:
         return {
             "available": False,
@@ -53,10 +54,10 @@ async def _proxy(path: str, params: dict = None) -> dict:
 
 
 @router.get("/api/sync/status")
-async def sync_status():
+async def sync_status(role: str = Depends(require_auth)):
     return await _proxy("/api/sync/status")
 
 
 @router.get("/api/sync/jobs")
-async def sync_jobs(limit: int = 20):
+async def sync_jobs(limit: int = 20, role: str = Depends(require_auth)):
     return await _proxy("/api/sync/jobs", params={"limit": str(limit)})

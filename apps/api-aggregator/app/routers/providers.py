@@ -42,7 +42,7 @@ def require_operator(role: str = Depends(require_auth)):
 
 
 @router.get("")
-async def list_providers():
+async def list_providers(role: str = Depends(require_auth)):
     reg = get_registry()
     providers = await reg.list_providers()
     return {"data": providers}
@@ -54,12 +54,13 @@ async def create_provider(body: ProviderCreate, role: str = Depends(require_admi
     try:
         rec = await reg.create_provider(body.model_dump(by_alias=True))
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        # Never reflect upstream/DB exception text (may embed URLs/credentials).
+        raise HTTPException(status_code=400, detail="Provider could not be created")
     return rec
 
 
 @router.get("/{pid}")
-async def get_provider(pid: str):
+async def get_provider(pid: str, role: str = Depends(require_auth)):
     reg = get_registry()
     rec = await reg.get_provider(pid)
     if not rec:

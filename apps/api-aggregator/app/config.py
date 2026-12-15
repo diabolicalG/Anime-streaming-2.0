@@ -1,4 +1,6 @@
+import logging
 import os
+import secrets as _secrets
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -9,22 +11,45 @@ if _local_env.exists():
     load_dotenv(_local_env)
 # Do not inherit root .env (backend uses different DB credentials)
 
+logger = logging.getLogger(__name__)
+
 
 def env(key: str, default=None):
     return os.getenv(key, default)
 
 
 PORT = int(env("AGGREGATOR_PORT", "8006"))
-DATABASE_URL = env("DATABASE_URL", "postgresql://warren:Warren12546$$@localhost:5432/mydb?schema=public")
-# async driver
-ASYNC_DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://").replace("?schema=public", "")
+# No hardcoded credential defaults: DATABASE_URL must be provided via env/.env.
+DATABASE_URL = env("DATABASE_URL")
+ASYNC_DATABASE_URL = (
+    DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://").replace("?schema=public", "")
+    if DATABASE_URL
+    else None
+)
 REDIS_URL = env("REDIS_URL", "redis://localhost:6379")
-SECRET_KEY = env("AGGREGATOR_SECRET_KEY", "dev-secret-key-change-in-production-32chars!!")
-JWT_SECRET = env("JWT_SECRET", "dev-jwt-secret-change-in-production")
+ENV = env("NODE_ENV", env("ENV", "development"))
+IS_PRODUCTION = ENV.strip().lower() == "production"
+
+
+def _ephemeral_secret(name: str) -> str:
+    """Non-production fallback: per-process random secret (never a known default)."""
+    logger.warning(
+        "%s is not set; generating an ephemeral %s secret for this process "
+        "(tokens/secrets will not survive restarts). Set it explicitly for anything durable.",
+        name,
+        "encryption" if "SECRET_KEY" in name else "JWT",
+    )
+    return _secrets.token_urlsafe(48)
+
+
+SECRET_KEY = env("AGGREGATOR_SECRET_KEY") or (None if IS_PRODUCTION else _ephemeral_secret("AGGREGATOR_SECRET_KEY"))
+JWT_SECRET = env("JWT_SECRET") or (None if IS_PRODUCTION else _ephemeral_secret("JWT_SECRET"))
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_EXPIRY_MINUTES = int(env("JWT_ACCESS_EXPIRY_MINUTES", "15"))
 AGGREGATOR_SCHEMA = env("AGGREGATOR_SCHEMA", "api_aggregator")
 DB_ROLE = env("AGGREGATOR_DB_ROLE", "api_aggregator_role")
+# Password for the restricted runtime role. No default — set via env/.env.
+DB_ROLE_PASSWORD = env("AGGREGATOR_DB_PASSWORD")
 DISCOVERY_INTERVAL_SECONDS = int(env("DISCOVERY_INTERVAL_SECONDS", "60"))
 HEALTH_CHECK_INTERVAL_SECONDS = int(env("HEALTH_CHECK_INTERVAL_SECONDS", "30"))
 DEFAULT_PROVIDER_TIMEOUT_MS = int(env("DEFAULT_PROVIDER_TIMEOUT_MS", "5000"))
@@ -33,7 +58,62 @@ CIRCUIT_COOLDOWN_SECONDS = int(env("CIRCUIT_COOLDOWN_SECONDS", "30"))
 RATE_LIMIT_DEFAULT_RPM = int(env("RATE_LIMIT_DEFAULT_RPM", "60"))
 CACHE_DEFAULT_TTL_SECONDS = int(env("CACHE_DEFAULT_TTL_SECONDS", "60"))
 LOG_LEVEL = env("LOG_LEVEL", "INFO")
-ENV = env("NODE_ENV", env("ENV", "development"))
+
+# Explicit CORS allowlist (comma-separated). Never wildcard-with-credentials.
+_cors_raw = env("CORS_ALLOW_ORIGINS")
+if _cors_raw is None:
+    CORS_ALLOW_ORIGINS = [] if IS_PRODUCTION else ["http://localhost:5173"]
+else:
+    CORS_ALLOW_ORIGINS = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+
+_WEAK_MARKERS = (
+    "dev-secret",
+    "dev-jwt",
+    "change-me",
+    "changeme",
+    "your-super-secret",
+    "placeholder",
+    "example",
+    "letmein",
+    "admin123",
+)
+
+
+def _require_strong(value, name: str, min_len: int):
+    if not value:
+        raise RuntimeError(f"{name} is required in production but is not set")
+    if len(value) < min_len:
+        raise RuntimeError(f"{name} is too weak (minimum {min_len} characters required in production)")
+    low = value.lower()
+    if any(m in low for m in _WEAK_MARKERS):
+        raise RuntimeError(f"{name} looks like a development placeholder; set a strong unique secret in production")
+
+
+def validate_config():
+    """Fail loudly on missing/weak configuration. Called at startup (main.py).
+
+    Production is strict: no defaults are invented for secrets, the database
+    URL, the restricted-role password, CORS origins, or the admin account.
+    """
+    if not DATABASE_URL:
+        raise RuntimeError(
+            "DATABASE_URL is required (no hardcoded default). "
+            "Set it in the environment or apps/api-aggregator/.env"
+        )
+    if ASYNC_DATABASE_URL is None:
+        raise RuntimeError("DATABASE_URL could not be converted to an async SQLAlchemy URL")
+    if not IS_PRODUCTION:
+        return
+    _require_strong(SECRET_KEY, "AGGREGATOR_SECRET_KEY", 32)
+    _require_strong(JWT_SECRET, "JWT_SECRET", 32)
+    if SECRET_KEY == JWT_SECRET:
+        raise RuntimeError("AGGREGATOR_SECRET_KEY and JWT_SECRET must be different values")
+    _require_strong(DB_ROLE_PASSWORD, "AGGREGATOR_DB_PASSWORD", 16)
+    if not CORS_ALLOW_ORIGINS or "*" in CORS_ALLOW_ORIGINS:
+        raise RuntimeError("CORS_ALLOW_ORIGINS must list explicit trusted origins in production (wildcard is not allowed)")
+    admin_pw = env("AGGREGATOR_ADMIN_PASSWORD")
+    _require_strong(admin_pw, "AGGREGATOR_ADMIN_PASSWORD", 12)
+
 
 # Known services for auto-discovery
 DISCOVERY_TARGETS = [

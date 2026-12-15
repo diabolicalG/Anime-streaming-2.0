@@ -24,11 +24,13 @@ async def test_rest_adapter_fetch_mocked():
     adapter = RestAdapter(prov, timeout_ms=1000)
     mock_resp = MagicMock()
     mock_resp.status_code = 200
-    mock_resp.json.return_value = {"ok": True}
+    mock_resp.text = '{"ok": true}'
     mock_resp.headers = {}
     with patch("httpx.AsyncClient") as mock_client:
-        instance = mock_client.return_value.__aenter__.return_value
-        instance.request.return_value = mock_resp
+        instance = MagicMock()
+        instance.request = AsyncMock(return_value=mock_resp)
+        instance.is_closed = False
+        mock_client.return_value = instance
         res = await adapter.fetch("/x", params={"a": 1})
         assert res["status"] == 200
         assert res["data"] == {"ok": True}

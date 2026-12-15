@@ -57,9 +57,10 @@ class SecretCreate(BaseModel):
 
 class AggregationRequest(BaseModel):
     providerIds: Optional[List[str]] = None
-    strategy: str = Field(default="priority-merge", pattern="^(union|first-success|priority-merge)$")
+    strategy: str = Field(default="priority", pattern="^(union|priority|first-success|priority-merge)$")
     timeoutMs: Optional[int] = None
     allowPartial: bool = True
+    failover: bool = False
     path: Optional[str] = None
     params: Dict[str, Any] = {}
 
@@ -84,6 +85,10 @@ class AggregationResponse(BaseModel):
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class RefreshRequest(BaseModel):
+    refreshToken: str
 
 
 class TokenResponse(BaseModel):

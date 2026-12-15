@@ -63,8 +63,13 @@ def test_auth_headers_from_secrets():
     assert h["Cookie"] == "sid=1"
 
 
-def test_auth_headers_none_without_auth_type():
+def test_auth_headers_inject_secrets_regardless_of_auth_type():
     prov = {"id": "p", "protocol": "rest", "base_url": "http://x", "authType": "none", "secrets": {"api_key": "k"}}
+    assert RestAdapter(prov).get_auth_headers() == {"X-API-Key": "k"}
+
+
+def test_auth_headers_empty_when_no_secrets():
+    prov = {"id": "p", "protocol": "rest", "base_url": "http://x", "authType": "bearer", "secrets": {}}
     assert RestAdapter(prov).get_auth_headers() == {}
 
 

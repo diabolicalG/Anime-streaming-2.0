@@ -3,7 +3,56 @@ import time
 from typing import Any, Dict, List, Optional
 from .adapters.base import get_adapter
 from .registry import Registry
+from .security import redact
 from .metrics import PROVIDER_REQUESTS, PROVIDER_LATENCY, AGG_REQUESTS, CACHE_HITS
+
+VALID_STRATEGIES = ("priority", "union", "first-success", "priority-merge")
+DEFAULT_TIMEOUT_MS = 5000
+
+
+def normalize_strategy(strategy: Optional[str]) -> str:
+    s = (strategy or "priority").strip().lower()
+    if s == "priority-merge":
+        return "priority"
+    if s not in VALID_STRATEGIES:
+        raise ValueError(f"unsupported strategy: {strategy!r}")
+    return s
+
+
+class ProviderResult:
+    """Outcome of a single provider call. Never raises after construction."""
+
+    __slots__ = ("pid", "status", "data", "error", "latency_ms", "cached")
+
+    def __init__(
+        self,
+        pid: str,
+        status: int,
+        data: Any = None,
+        error: Optional[str] = None,
+        latency_ms: float = 0.0,
+        cached: bool = False,
+    ):
+        self.pid = pid
+        self.status = status
+        self.data = data
+        self.error = error
+        self.latency_ms = latency_ms
+        self.cached = cached
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and self.status != 0 and self.status < 400
+
+    def as_source(self, path: str, fields: List[str]) -> Dict[str, Any]:
+        return {
+            "provider": self.pid,
+            "endpoint": path,
+            "status": self.status,
+            "latencyMs": round(self.latency_ms, 2),
+            "fields": fields,
+            "error": self.error,
+        }
 
 
 class AggregationEngine:
@@ -11,81 +60,197 @@ class AggregationEngine:
         self.registry = registry
         self.cache = cache
         self.rate_limiter = rate_limiter
+        # Adapters created per provider call; tracked so their HTTP clients
+        # (esp. CookieSessionAdapter) get closed on shutdown instead of leaked.
+        self._active_adapters: set = set()
+        self._adapter_cache: Dict[str, Any] = {}
 
-    async def aggregate(self, req: dict) -> dict:
-        AGG_REQUESTS.labels(strategy=req.get("strategy", "priority-merge")).inc()
+    async def aggregate(self, req: Dict[str, Any]) -> Dict[str, Any]:
+        strategy = normalize_strategy(req.get("strategy"))
+        AGG_REQUESTS.labels(strategy=strategy).inc()
+
         provider_ids = req.get("providerIds")
         if not provider_ids:
             providers = await self.registry.list_providers()
             provider_ids = [p["id"] for p in providers if p.get("enabled")]
-        # fetch provider records
-        records = {}
+        records: Dict[str, Dict[str, Any]] = {}
         for pid in provider_ids:
             r = await self.registry.get_provider(pid)
             if r:
                 records[pid] = r
-        # filter enabled
-        selected = [pid for pid in provider_ids if pid in records and records[pid].get("enabled")]
+        # Deterministic execution order: priority ascending, then id ascending.
+        selected = sorted(
+            (pid for pid in provider_ids if pid in records and records[pid].get("enabled")),
+            key=lambda p: (records[p].get("priority", 99), p),
+        )
+        if not selected:
+            return {
+                "data": None,
+                "sources": [],
+                "aggregatedAt": _now(),
+                "degraded": False,
+                "errors": [{"provider": "", "error": "no providers selected"}],
+            }
 
         path = req.get("path") or "/"
         params = req.get("params") or {}
-        strategy = req.get("strategy", "priority-merge")
-        allow_partial = req.get("allowPartial", True)
-        timeout_ms = req.get("timeoutMs") or 5000
+        allow_partial = bool(req.get("allowPartial", True))
+        timeout_ms = req.get("timeoutMs") or DEFAULT_TIMEOUT_MS
+        failover = bool(req.get("failover"))
 
-        # fan-out
-        tasks = {}
+        if failover:
+            return await self._failover(
+                strategy, records, selected, path, params, timeout_ms, allow_partial
+            )
+        return await self._concurrent(
+            strategy, records, selected, path, params, timeout_ms, allow_partial
+        )
+
+    # ---------------------------------------------------------------- concurrent
+
+    async def _concurrent(
+        self,
+        strategy: str,
+        records: Dict[str, Dict[str, Any]],
+        selected: List[str],
+        path: str,
+        params: Dict[str, Any],
+        timeout_ms: int,
+        allow_partial: bool,
+    ) -> Dict[str, Any]:
+        tasks: Dict[str, asyncio.Task] = {}
         for pid in selected:
-            tasks[pid] = asyncio.create_task(self._call_provider(records[pid], path, params, timeout_ms))
+            tasks[pid] = asyncio.create_task(
+                self._call_provider(records[pid], path, params, timeout_ms)
+            )
 
-        results = {}
-        errors = []
-        for pid, t in tasks.items():
-            try:
-                res = await t
-                results[pid] = res
-            except Exception as e:
-                errors.append({"provider": pid, "error": str(e)})
-                results[pid] = {"status": 0, "error": str(e)}
+        results: Dict[str, ProviderResult] = {}
+        try:
+            # Provider failures are converted to ProviderResult inside
+            # _call_provider; a monkeypatched/test double may still raise,
+            # so gather with return_exceptions and normalize below.
+            raw = await asyncio.gather(*tasks.values(), return_exceptions=True)
+            for pid, res in zip(tasks.keys(), raw):
+                if isinstance(res, BaseException):
+                    results[pid] = ProviderResult(
+                        pid, 0, None, redact(str(res)) if not isinstance(res, asyncio.CancelledError) else "cancelled", 0.0
+                    )
+                else:
+                    results[pid] = res
+        except asyncio.CancelledError:
+            # Cancel and drain any still-running provider calls so nothing
+            # leaks after this request is gone.
+            for t in tasks.values():
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*tasks.values(), return_exceptions=True)
+            raise
 
-        # merge
-        merged_data, sources, degraded = self._merge(strategy, records, results, errors, selected)
+        errors = [r for r in results.values() if not r.ok]
+        failed_ids = {r.pid for r in errors}
 
-        # if not allow_partial and any failure -> error
-        if not allow_partial and errors:
-            return {"data": None, "sources": sources, "aggregatedAt": _now(), "degraded": True, "errors": errors}
+        if not allow_partial and failed_ids:
+            return {
+                "data": None,
+                "sources": [r.as_source(path, []) for r in results.values()],
+                "aggregatedAt": _now(),
+                "degraded": True,
+                "errors": [{"provider": r.pid, "error": r.error or f"HTTP {r.status}"} for r in errors],
+            }
 
-        any_failed = len(errors) > 0 or any(r.get("status", 0) >= 400 or r.get("error") for r in results.values())
-        degraded = degraded or (len(errors) > 0)
-
+        merged_data, sources = self._merge(
+            strategy, records, results, path, selected
+        )
+        degraded = bool(failed_ids)
         return {
             "data": merged_data,
             "sources": sources,
             "aggregatedAt": _now(),
             "degraded": degraded,
-            "errors": errors,
+            "errors": [{"provider": r.pid, "error": r.error or f"HTTP {r.status}"} for r in errors],
         }
 
-    async def _call_provider(self, record, path, params, timeout_ms):
+    # ---------------------------------------------------------------- sequential failover
+
+    async def _failover(
+        self,
+        strategy: str,
+        records: Dict[str, Dict[str, Any]],
+        selected: List[str],
+        path: str,
+        params: Dict[str, Any],
+        timeout_ms: int,
+        allow_partial: bool,
+    ) -> Dict[str, Any]:
+        """Try providers one at a time in route-priority order; stop at the
+        first successful response. Distinct from concurrent fan-out."""
+        attempts: List[ProviderResult] = []
+        winner: Optional[ProviderResult] = None
+        for pid in selected:
+            res = await self._call_provider(records[pid], path, params, timeout_ms)
+            attempts.append(res)
+            if res.ok and winner is None:
+                winner = res
+                break
+
+        errors = [r for r in attempts if not r.ok]
+        failed = bool(errors)
+        sources = [r.as_source(path, []) for r in attempts]
+
+        if winner is None:
+            if not allow_partial:
+                return {
+                    "data": None,
+                    "sources": sources,
+                    "aggregatedAt": _now(),
+                    "degraded": True,
+                    "errors": [{"provider": r.pid, "error": r.error or f"HTTP {r.status}"} for r in errors],
+                }
+            return {
+                "data": None,
+                "sources": sources,
+                "aggregatedAt": _now(),
+                "degraded": True,
+                "errors": [{"provider": r.pid, "error": r.error or f"HTTP {r.status}"} for r in errors],
+            }
+
+        merged_data, _ = self._merge(strategy, records, {winner.pid: winner}, path, [winner.pid])
+        return {
+            "data": merged_data,
+            "sources": sources,
+            "aggregatedAt": _now(),
+            "degraded": failed,
+            "errors": [{"provider": r.pid, "error": r.error or f"HTTP {r.status}"} for r in errors],
+        }
+
+    # ---------------------------------------------------------------- provider call
+
+    async def _call_provider(
+        self,
+        record: Dict[str, Any],
+        path: str,
+        params: Dict[str, Any],
+        timeout_ms: int,
+    ) -> ProviderResult:
         pid = record["id"]
         cb = self.registry.circuit_breakers.get(pid)
-        if cb and not cb.allow_request():
-            raise RuntimeError(f"circuit open for {pid}")
-        # rate limit
-        if self.rate_limiter:
-            rpm = 60
-            ok = await self.rate_limiter.allow(pid, rpm)
-            if not ok:
-                raise RuntimeError(f"rate limited {pid}")
-        # cache check
-        if self.cache:
+        start = time.monotonic()
+
+        if cb is not None and not cb.allow_request():
+            return ProviderResult(pid, 0, None, f"circuit open: {pid}", 0.0)
+
+        if self.rate_limiter is not None:
+            if not await self.rate_limiter.allow(pid, 60):
+                return ProviderResult(pid, 0, None, f"rate limited: {pid}", 0.0)
+
+        if self.cache is not None:
             ck = self.cache.key(pid, path, params)
             cached = await self.cache.get(ck)
             if cached is not None:
                 CACHE_HITS.inc()
-                return {"status": 200, "data": cached, "cached": True, "latencyMs": 0}
-        # inject decrypted secrets for adapter auth (never returned to callers)
-        secrets = {}
+                return ProviderResult(pid, 200, cached, None, 0.0, cached=True)
+
+        secrets: Dict[str, str] = {}
         get_secrets = getattr(self.registry, "get_secrets", None)
         if get_secrets is not None:
             try:
@@ -93,107 +258,169 @@ class AggregationEngine:
             except Exception:
                 secrets = {}
         adapter_record = {**record, "secrets": secrets}
-        adapter = get_adapter(adapter_record, timeout_ms=timeout_ms)
-        # health path? use provided path
-        start = time.monotonic()
+        adapter = self._adapter_cache.get(pid)
+        if adapter is None:
+            adapter = get_adapter(adapter_record, timeout_ms=timeout_ms)
+            self._adapter_cache[pid] = adapter
+            self._active_adapters.add(adapter)
+
         try:
             raw = await adapter.fetch(path, params=params)
-            latency = (time.monotonic() - start) * 1000
+            latency = (time.monotonic() - start) * 1000.0
             status = raw.get("status", 200) if isinstance(raw, dict) else 200
             normalized = adapter.normalize(raw)
-            # update health
-            await self.registry.update_health(pid, "healthy" if status < 400 else "unhealthy", latency_ms=latency)
-            PROVIDER_REQUESTS.labels(provider=pid, status="success" if status < 400 else "error").inc()
-            PROVIDER_LATENCY.labels(provider=pid).observe(latency)
-            # cache
-            if self.cache and status < 400:
-                ck = self.cache.key(pid, path, params)
-                await self.cache.set(ck, normalized if not isinstance(normalized, (str, bytes)) else {"value": normalized})
-            if cb:
-                if status < 400:
+            ok = status < 400 and status != 0
+            if cb is not None:
+                if ok:
                     cb.record_success()
                 else:
                     cb.record_failure()
-            return {"status": status, "data": normalized, "latencyMs": latency}
-        except Exception as e:
-            latency = (time.monotonic() - start) * 1000
-            await self.registry.update_health(pid, "unhealthy", latency_ms=latency)
-            PROVIDER_REQUESTS.labels(provider=pid, status="error").inc()
-            if cb:
-                cb.record_failure()
+            await self.registry.update_health(
+                pid,
+                "healthy" if ok else "unhealthy",
+                latency_ms=latency,
+                error=None if ok else f"HTTP {status}",
+            )
+            PROVIDER_REQUESTS.labels(provider=pid, status="success" if ok else "error").inc()
+            PROVIDER_LATENCY.labels(provider=pid).observe(latency)
+            if self.cache is not None and ok:
+                ck = self.cache.key(pid, path, params)
+                payload = normalized if not isinstance(normalized, (str, bytes)) else {"value": normalized}
+                await self.cache.set(ck, payload)
+            return ProviderResult(pid, status, normalized, None if ok else f"HTTP {status}", latency)
+        except asyncio.CancelledError:
             raise
+        except Exception as e:  # connection failure, timeout, malformed response
+            latency = (time.monotonic() - start) * 1000.0
+            if cb is not None:
+                cb.record_failure()
+            await self.registry.update_health(
+                pid, "unhealthy", latency_ms=latency, error=redact(str(e))
+            )
+            PROVIDER_REQUESTS.labels(provider=pid, status="error").inc()
+            return ProviderResult(pid, 0, None, redact(str(e)), latency)
 
-    def _merge(self, strategy, records, results, errors, selected):
-        sources = []
-        merged = {}
-        field_sources = {}
-        failed_ids = set(e.get("provider") for e in errors)
-        # also treat status>=400 as failed
-        for pid in selected:
-            r = results.get(pid, {})
-            status = r.get("status", 0)
-            latency = r.get("latencyMs", 0)
-            ok = (r.get("error") is None) and status < 400 and status != 0
-            src = {"provider": pid, "endpoint": None, "status": status, "latencyMs": latency, "fields": []}
-            sources.append(src)
-            if not ok:
-                continue
-            data = r.get("data")
-            # normalize to dict
+    async def close_adapters(self):
+        """Close every adapter's HTTP client and release resources.
+
+        Called on application shutdown so persistent clients (e.g.
+        CookieSessionAdapter) do not leak sockets.
+        """
+        for adapter in list(self._active_adapters):
+            try:
+                await adapter.aclose()
+            except Exception:
+                pass
+        self._active_adapters.clear()
+        self._adapter_cache.clear()
+
+    # ---------------------------------------------------------------- merge
+
+    def _merge(
+        self,
+        strategy: str,
+        records: Dict[str, Dict[str, Any]],
+        results: Dict[str, ProviderResult],
+        path: str,
+        selected: List[str],
+    ) -> tuple:
+        ok_results = [r for r in results.values() if r.ok]
+        # Stable, deterministic provider precedence: priority ascending, then id.
+        ordered = sorted(ok_results, key=lambda r: (records[r.pid].get("priority", 99), r.pid))
+        fields: Dict[str, List[tuple]] = {}  # field -> [(pid, value)]
+        for r in ordered:
+            data = r.data
             if not isinstance(data, dict):
                 data = {"value": data} if data is not None else {}
-            if strategy == "first-success":
-                # return first by priority
-                pass
-            # collect fields
-            for k, v in (data or {}).items():
-                if k not in merged:
-                    merged[k] = v
-                    field_sources[k] = pid
-                    src["fields"].append(k)
-                else:
-                    # conflict: keep based on priority
-                    if strategy == "priority-merge":
-                        old_pid = field_sources.get(k)
-                        old_prio = records[old_pid]["priority"] if old_pid in records else 99
-                        new_prio = records[pid]["priority"] if pid in records else 99
-                        if new_prio < old_prio:
-                            # preserve alternative
-                            merged.setdefault("_sources", {}).setdefault(k, {}).setdefault("alternatives", []).append({"provider": old_pid, "value": merged[k]})
-                            merged[k] = v
-                            field_sources[k] = pid
-                            src["fields"].append(k)
-                    # union: keep first, record alternative
-                    elif strategy == "union":
-                        merged.setdefault("_sources", {}).setdefault(k, {}).setdefault("alternatives", []).append({"provider": pid, "value": v})
-            # first-success handling done post-loop
-        if strategy == "first-success":
-            # pick highest priority successful
-            successful = [pid for pid in selected if pid not in failed_ids and results.get(pid, {}).get("error") is None and results.get(pid, {}).get("status", 0) < 400]
-            # sort by priority
-            successful.sort(key=lambda p: records[p]["priority"] if p in records else 99)
-            if successful:
-                pid = successful[0]
-                r = results[pid]
-                data = r.get("data")
-                if not isinstance(data, dict):
-                    data = {"value": data} if data is not None else {}
-                merged = dict(data or {})
-                # sources: mark only this one as used
-                for s in sources:
-                    if s["provider"] != pid:
-                        s["fields"] = []
-        # attach source attribution per field
-        merged.setdefault("_sources", {})
-        for k in list(merged.keys()):
-            if k == "_sources":
-                continue
-            if k not in merged["_sources"]:
-                merged["_sources"][k] = {"provider": field_sources.get(k)}
-        degraded = len(failed_ids) > 0 or any(results.get(pid, {}).get("error") for pid in selected) or any((results.get(pid, {}).get("status", 0) or 0) >= 400 for pid in selected)
-        return merged, sources, degraded
+            for k, v in data.items():
+                fields.setdefault(k, []).append((r.pid, v))
+
+        merged: Dict[str, Any] = {}
+        field_sources: Dict[str, str] = {}
+        field_alternatives: Dict[str, List[Dict[str, Any]]] = {}
+        src_fields: Dict[str, List[str]] = {r.pid: [] for r in results.values()}
+
+        for k, contributions in fields.items():
+            winner_pid, winner_value = contributions[0]
+            field_sources[k] = winner_pid
+            alts = [
+                {"provider": pid, "value": v}
+                for pid, v in contributions[1:]
+            ]
+            if alts:
+                field_alternatives[k] = alts
+
+            if strategy == "priority":
+                merged[k] = winner_value
+            elif strategy == "union":
+                merged[k] = self._union_merge([v for _, v in contributions])
+            elif strategy == "first-success":
+                merged[k] = winner_value
+            if alts:
+                field_alternatives[k] = alts
+            # every provider that returned the field is listed as a source
+            # contributor; the winner's value is what is reported.
+            for pid, _ in contributions:
+                src_fields[pid].append(k)
+
+        sources = []
+        for r in results.values():
+            sources.append(
+                r.as_source(path, sorted(src_fields.get(r.pid, [])))
+            )
+
+        provenance: Dict[str, Any] = {}
+        for k in merged:
+            entry: Dict[str, Any] = {"provider": field_sources.get(k)}
+            if k in field_alternatives:
+                entry["alternatives"] = field_alternatives[k]
+            provenance[k] = entry
+        merged["_sources"] = provenance
+        return merged, sources
+
+    @staticmethod
+    def _union_merge(values: List[Any]) -> Any:
+        """Stable collection merge with deduplication.
+
+        Lists are concatenated in contribution order with duplicates removed
+        (first occurrence wins; dicts compared by sorted JSON form). Scalars
+        keep the first-seen value. Nested dicts merge recursively.
+        """
+        if not values:
+            return None
+        if all(isinstance(v, list) for v in values):
+            merged: List[Any] = []
+            seen: set = set()
+            for v in values:
+                for item in v:
+                    key = _dedup_key(item)
+                    if key not in seen:
+                        seen.add(key)
+                        merged.append(item)
+            return merged
+        if all(isinstance(v, dict) for v in values):
+            merged: Dict[str, Any] = {}
+            for v in values:
+                for k, item in v.items():
+                    if k in merged and isinstance(merged[k], dict) and isinstance(item, dict):
+                        merged[k] = AggregationEngine._union_merge([merged[k], item])
+                    elif k not in merged:
+                        merged[k] = item
+                    # conflicting scalar: first-seen wins
+            return merged
+        # scalars / mixed: first-seen wins
+        return values[0]
 
 
-def _now():
+def _dedup_key(value: Any) -> Any:
+    if isinstance(value, dict):
+        return ("dict", tuple(sorted((k, _dedup_key(v)) for k, v in value.items())))
+    if isinstance(value, list):
+        return ("list", tuple(_dedup_key(v) for v in value))
+    return value
+
+
+def _now() -> str:
     from datetime import datetime, timezone
+
     return datetime.now(timezone.utc).isoformat()

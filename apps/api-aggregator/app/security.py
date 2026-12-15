@@ -1,4 +1,5 @@
 import os
+import re
 import base64
 import hashlib
 from datetime import datetime, timedelta, timezone
@@ -9,20 +10,42 @@ from .config import SECRET_KEY, JWT_SECRET, JWT_ALGORITHM, JWT_ACCESS_EXPIRY_MIN
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# Fernet key derived from SECRET_KEY
-def _fernet_key():
-    digest = hashlib.sha256(SECRET_KEY.encode()).digest()
-    return base64.urlsafe_b64encode(digest)
+_URL_CRED_RE = re.compile(r"(://)[^/@\s:]+(?::[^/@\s]*)?@")
 
-_fernet = Fernet(_fernet_key())
+
+def redact(text) -> str:
+    """Strip credentials from URLs embedded in error/diagnostic strings.
+
+    Provider base URLs may contain userinfo; upstream/DB exceptions often echo
+    the full URL. Never let those reach API responses or logs.
+    """
+    if text is None:
+        return ""
+    return _URL_CRED_RE.sub(r"\1***@", str(text))
+
+
+# Fernet key derived from SECRET_KEY, built lazily so that a missing
+# production secret surfaces as validate_config()'s clear RuntimeError
+# instead of an import-time AttributeError deep in module initialization.
+_fernet = None
+
+
+def _get_fernet() -> Fernet:
+    global _fernet
+    if _fernet is None:
+        if not SECRET_KEY:
+            raise RuntimeError("AGGREGATOR_SECRET_KEY is not set; cannot encrypt/decrypt provider secrets")
+        digest = hashlib.sha256(SECRET_KEY.encode()).digest()
+        _fernet = Fernet(base64.urlsafe_b64encode(digest))
+    return _fernet
 
 
 def encrypt_secret(value: str) -> str:
-    return _fernet.encrypt(value.encode()).decode()
+    return _get_fernet().encrypt(value.encode()).decode()
 
 
 def decrypt_secret(token: str) -> str:
-    return _fernet.decrypt(token.encode()).decode()
+    return _get_fernet().decrypt(token.encode()).decode()
 
 
 def hash_password(password: str) -> str:

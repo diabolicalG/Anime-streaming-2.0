@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import select
-from .db import SessionLocal
+from . import db
 from .models import Provider, ProviderSecret, Endpoint
 from .security import encrypt_secret, decrypt_secret
 from .circuit_breaker import CircuitBreaker
@@ -21,20 +21,20 @@ class Registry:
         return self.circuit_breakers[pid]
 
     async def list_providers(self):
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             res = await s.execute(select(Provider))
             rows = res.scalars().all()
             return [self._to_record(r) for r in rows]
 
     async def get_provider(self, pid: str):
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             r = await s.get(Provider, pid)
             if not r:
                 return None
             return self._to_record(r)
 
     async def create_provider(self, data: dict):
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             p = Provider(
                 id=data["id"],
                 name=data["name"],
@@ -52,7 +52,7 @@ class Registry:
             return self._to_record(p)
 
     async def update_provider(self, pid: str, data: dict):
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             p = await s.get(Provider, pid)
             if not p:
                 return None
@@ -80,7 +80,7 @@ class Registry:
             return self._to_record(p)
 
     async def delete_provider(self, pid: str):
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             p = await s.get(Provider, pid)
             if not p:
                 return False
@@ -91,7 +91,7 @@ class Registry:
 
     async def store_secret(self, provider_id: str, key_name: str, value: str):
         import uuid
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             # upsert by provider+key
             res = await s.execute(select(ProviderSecret).where(ProviderSecret.provider_id == provider_id, ProviderSecret.key_name == key_name))
             existing = res.scalar_one_or_none()
@@ -105,7 +105,7 @@ class Registry:
             return True
 
     async def get_secret(self, provider_id: str, key_name: str) -> Optional[str]:
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             res = await s.execute(select(ProviderSecret).where(ProviderSecret.provider_id == provider_id, ProviderSecret.key_name == key_name))
             sec = res.scalar_one_or_none()
             if not sec:
@@ -117,7 +117,7 @@ class Registry:
 
         Used internally by adapters only; values are never exposed via API responses.
         """
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             res = await s.execute(select(ProviderSecret).where(ProviderSecret.provider_id == provider_id))
             out = {}
             for sec in res.scalars().all():
@@ -128,7 +128,7 @@ class Registry:
             return out
 
     async def update_health(self, pid: str, status: str, latency_ms: float = None, error: str = None):
-        async with SessionLocal() as s:
+        async with db.SessionLocal() as s:
             p = await s.get(Provider, pid)
             if not p:
                 return
@@ -136,14 +136,11 @@ class Registry:
             p.last_checked = datetime.utcnow()
             if latency_ms is not None:
                 p.latency_ms = latency_ms
-            if status == "healthy":
-                p.consecutive_failures = 0
-                cb = self._cb(pid)
-                cb.record_success()
-            else:
-                p.consecutive_failures = (p.consecutive_failures or 0) + 1
-                cb = self._cb(pid)
-                cb.record_failure()
+            # Mirror the engine-owned circuit breaker into the historical
+            # record only; the engine is the sole mutator of breaker state so
+            # failures are counted exactly once.
+            cb = self._cb(pid)
+            p.consecutive_failures = cb.consecutive_failures
             p.circuit_state = cb.state
             await s.commit()
 

@@ -36,21 +36,37 @@ and `docker-compose.prod.yml`.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `AGGREGATOR_PORT` | `8006` | Listen port |
-| `DATABASE_URL` | backend's Postgres URL | Existing PostgreSQL instance |
+| `DATABASE_URL` | *(required, no default)* | Existing PostgreSQL instance (bootstrap user) |
 | `REDIS_URL` | `redis://localhost:6379` | Cache / rate-limit state |
-| `AGGREGATOR_SECRET_KEY` | dev placeholder | Fernet key derivation for secrets |
-| `JWT_SECRET` | dev placeholder | Management API JWT signing |
+| `AGGREGATOR_SECRET_KEY` | *(required in prod)* | Fernet key derivation for secrets |
+| `JWT_SECRET` | *(required in prod)* | Management API JWT signing |
+| `AGGREGATOR_DB_PASSWORD` | *(required)* | Password for the restricted runtime role |
+| `AGGREGATOR_ADMIN_PASSWORD` (+ OPERATOR/VIEWER) | *(required in prod)* | Management API account passwords |
+| `CORS_ALLOW_ORIGINS` | dev: `http://localhost:5173` | Explicit CORS allowlist (required in prod) |
 | `AGGREGATOR_SCHEMA` | `api_aggregator` | Dedicated schema |
 | `HEALTH_CHECK_INTERVAL_SECONDS` | `30` | Provider health sweep interval |
 | `CIRCUIT_FAILURE_THRESHOLD` / `CIRCUIT_COOLDOWN_SECONDS` | `5` / `30` | Circuit breaker tuning |
 | `RATE_LIMIT_DEFAULT_RPM` | `60` | Per-provider request budget |
 | `CACHE_DEFAULT_TTL_SECONDS` | `60` | Response cache TTL |
 
-### Database migrations
+With `NODE_ENV=production` the platform **refuses to start** on missing or
+weak secrets: `DATABASE_URL`, `AGGREGATOR_SECRET_KEY` (≥32 chars),
+`JWT_SECRET` (≥32, distinct), `AGGREGATOR_DB_PASSWORD` (≥16),
+`AGGREGATOR_ADMIN_PASSWORD` (≥12), and an explicit `CORS_ALLOW_ORIGINS`
+are all required, and dev placeholder values are rejected. There are no
+hardcoded credential defaults anywhere in the code.
 
-Tables live in the `api_aggregator` schema. For local dev, `init_db()`
-creates the schema (and best-effort a restricted `api_aggregator_role`)
-and `create_all()`s the tables. For managed deployments use Alembic:
+### Database migrations & restricted role
+
+Tables live in the `api_aggregator` schema. At startup the platform
+provisions the schema/tables over the bootstrap connection, ensures the
+dedicated **restricted runtime role** (`api_aggregator_role`, LOGIN, least
+privileges on the schema's tables/sequences only — no `public` schema
+access), then **switches all runtime queries to that role**. If the role
+cannot be created or used it fails loudly — it never silently falls back
+to the privileged connection. If the bootstrap user lacks `CREATEROLE`,
+run `scripts/init-db-role.sql` once as a Postgres superuser. For managed
+deployments use Alembic:
 
 ```bash
 cd apps/api-aggregator
@@ -61,37 +77,46 @@ Migration `0001_initial` mirrors `app/models.py` exactly.
 
 ## Management API (JWT)
 
-Seeded users (dev only): `admin/admin` (full), `operator/operator`
-(read + toggle), `viewer/viewer` (read-only). Obtain a token:
+Accounts are seeded **only** from environment passwords
+(`AGGREGATOR_ADMIN_PASSWORD`, `AGGREGATOR_OPERATOR_PASSWORD`,
+`AGGREGATOR_VIEWER_PASSWORD`). In production an account without its env
+password simply does not exist — there are no default credentials.
+(Non-production falls back to username-as-password dev accounts with a
+loud startup warning.) Obtain a token:
 
 ```bash
 curl -X POST localhost:8006/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin"}'
+  -d '{"username":"admin","password":"<from AGGREGATOR_ADMIN_PASSWORD>"}'
 ```
 
 | Endpoint | Auth | Purpose |
 |----------|------|---------|
-| `GET /api/providers` | public | List providers + health |
+| `GET /api/providers` | viewer+ | List providers + health |
 | `POST /api/providers` | admin | Register a provider |
-| `GET /api/providers/{id}` | public | Provider detail |
+| `GET /api/providers/{id}` | viewer+ | Provider detail |
 | `PUT /api/providers/{id}` | operator+ | Update config/priority/enabled |
 | `DELETE /api/providers/{id}` | admin | Deregister |
 | `POST /api/providers/{id}/secret` | admin | Store credential (encrypted at rest) |
-| `GET /api/health` | public | Platform + provider health (runs a sweep) |
-| `GET /api/metrics` | public | Prometheus metrics |
-| `GET /api/routes` | public | Current routing table |
-| `POST /api/aggregate` | public | Ad-hoc aggregation |
-| `GET /api/sync/status`, `GET /api/sync/jobs` | public | Read-only backend sync visibility |
+| `GET /api/health` | viewer+ | Platform + provider health (runs a sweep) |
+| `GET /api/metrics` | viewer+ | Prometheus metrics |
+| `GET /api/routes` | viewer+ | Current routing table |
+| `POST /api/aggregate` | viewer+ | Ad-hoc aggregation |
+| `GET /api/sync/status`, `GET /api/sync/jobs` | viewer+ | Read-only backend sync visibility |
 
-Aggregation requests do not require a platform JWT; mutations do.
+Every `/api/*` endpoint requires a valid access token (roles checked
+server-side against the user store, not merely the token payload);
+network isolation is never treated as a substitute for authentication.
 Secrets are encrypted at rest (Fernet, key from `AGGREGATOR_SECRET_KEY`)
-and are never returned by any endpoint.
+and are never returned by any endpoint; error responses are generic and
+credential-redacted. Login is throttled (5 failures/5 min per
+user+IP → 429); refresh tokens are exchanged via request body only.
 
 ## Aggregation
 
 ```bash
 curl -X POST localhost:8006/api/aggregate \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "providerIds": ["shivra", "anime-backend", "anilist"],

@@ -94,6 +94,9 @@ jobs:
           REDIS_URL: redis://localhost:6379
           AGGREGATOR_SECRET_KEY: ci-secret-key-32-chars-minimum!!
           JWT_SECRET: ci-jwt-secret-at-least-32-chars-long
+          AGGREGATOR_DB_PASSWORD: ci-db-role-password-0123456789
+          AGGREGATOR_ADMIN_PASSWORD: CiAdminPassword123!
+          CORS_ALLOW_ORIGINS: http://localhost:5173
         run: python -m pytest -q
 
       - name: Build

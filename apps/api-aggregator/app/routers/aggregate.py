@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from ..schemas import AggregationRequest
-from ..routers.providers import get_registry
+from ..routers.providers import get_registry, require_auth
 from ..aggregator import AggregationEngine
 from ..registry import Registry
 
@@ -18,7 +18,7 @@ def get_engine() -> AggregationEngine:
 
 
 @router.post("/api/aggregate")
-async def aggregate(body: AggregationRequest):
+async def aggregate(body: AggregationRequest, role: str = Depends(require_auth)):
     eng = get_engine()
     if eng is None:
         raise HTTPException(status_code=503, detail="Engine not ready")
