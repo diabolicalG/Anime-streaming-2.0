@@ -328,7 +328,14 @@ export class SyncScheduler {
       if (existing.status === SyncJobStatus.SUCCESS) return existing;
       if (existing.status === SyncJobStatus.RUNNING) return existing;
       if (!input.idempotencyKey.includes('.retry.')) {
-        throw new Error(`Job ${input.idempotencyKey} failed. Use retry key for retry.`);
+        // Already attempted (and failed) in this logical window. Return the
+        // existing job so callers skip execution and reschedule the next run
+        // instead of crashing the scheduler. Manual retries use .retry. keys.
+        console.warn(`Sync job ${input.idempotencyKey} already failed; skipping duplicate run`, {
+          jobId: existing.id,
+          status: existing.status,
+        });
+        return existing;
       }
     }
     
