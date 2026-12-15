@@ -159,6 +159,8 @@ class AniListClient:
             "anilist_id": anilist_id,
             "banner_image": media.get("bannerImage"),
             "title": title.get("romaji") or title.get("english") or title.get("native") or "",
+            "title_english": title.get("english"),
+            "title_romaji": title.get("romaji"),
             "title_japanese": title.get("native"),
             "synopsis": media.get("description"),
             "description": media.get("description"),
@@ -320,7 +322,14 @@ class AniListClient:
               Media({identifier}: ${identifier}, type: ANIME) {{ {self.MEDIA_FIELDS} }}
             }}
             """
-            data = await self._graphql(query, {identifier: aid})
+            try:
+                data = await self._graphql(query, {identifier: aid})
+            except httpx.HTTPStatusError as exc:
+                # AniList hard-404s unknown MAL ids instead of returning
+                # null Media; fall through to the next identifier.
+                if exc.response is not None and exc.response.status_code == 404:
+                    continue
+                raise
             media = data.get("Media")
             if media is not None:
                 break
@@ -359,7 +368,12 @@ class AniListClient:
               }}
             }}
             """
-            data = await self._graphql(query, {identifier: aid})
+            try:
+                data = await self._graphql(query, {identifier: aid})
+            except httpx.HTTPStatusError as exc:
+                if exc.response is not None and exc.response.status_code == 404:
+                    continue
+                raise
             media = data.get("Media")
             if media is not None:
                 break
@@ -389,6 +403,28 @@ class AniListClient:
             return None
         anime = data.get("data") or {}
         return anime.get("title")
+
+    async def fetch_title_variants(self, anime_id: str) -> Dict[str, Any]:
+        """All titles for one AniList entry (English first) plus movie flag.
+
+        Used by the WCO scraper to try English/romaji slug variants of the
+        *same* entry — never titles of a different entry.
+        """
+        try:
+            # Stream lookups always carry AniList ids (never MAL ids).
+            data = await self.fetch_anime(anime_id, id_type="anilist")
+        except Exception:
+            return {"titles": [], "is_movie": False}
+        anime = data.get("data") or {}
+        titles: List[str] = []
+        for key in ("title_english", "title", "title_romaji", "title_japanese"):
+            t = anime.get(key)
+            if t and t not in titles:
+                titles.append(t)
+        return {
+            "titles": titles,
+            "is_movie": (anime.get("type") or "").lower() == "movie",
+        }
 
     # ------------------------------------------------------------------ genres
 

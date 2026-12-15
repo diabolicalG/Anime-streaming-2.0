@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from dotenv import load_dotenv
 
 load_dotenv()
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 import logging
 import re
 import ipaddress
@@ -142,6 +142,15 @@ class WCOStreamScraper:
                 logger.info("Found embed via iframe#id: %s", src)
                 return self._resolve_relative_url(src)
 
+        # Movie pages expose the embed via schema.org meta instead of an
+        # iframe tag: <meta itemprop="embedURL" content="...">
+        meta_tag = soup.find("meta", attrs={"itemprop": "embedURL"})
+        if meta_tag:
+            content = meta_tag.get("content")
+            if content:
+                logger.info("Found embed via meta[embedURL]: %s", content)
+                return self._resolve_relative_url(content)
+
         # Fallback patterns: any iframe containing 'embed' or 'player'
         for iframe in soup.find_all("iframe"):
             src = iframe.get("src", "")
@@ -197,34 +206,68 @@ class WCOStreamScraper:
         if quality not in self.FALLBACK_HOSTS:
             raise ValueError("unsupported quality")
 
-        resolved_slug = slug
+        # Candidate titles all come from the SAME AniList entry (English
+        # first, then romaji): WCOStream slugs usually follow the English
+        # title ("naruto-shippuden", "attack-on-titan"), while AniList's
+        # primary title is romaji ("Naruto: Shippuuden" slugifies to a
+        # 404). Trying variants of the same entry can never silently
+        # switch to a different season/title, and the verified-embed gate
+        # below still applies to every candidate.
+        candidate_titles: List[str] = []
+        is_movie = False
 
-        if not resolved_slug:
-            if anime_id.isdigit() and anilist_client is not None:
+        if slug:
+            candidate_titles = [slug]
+        elif anime_id.isdigit() and anilist_client is not None:
+            variants = None
+            fetch_variants = getattr(anilist_client, "fetch_title_variants", None)
+            if callable(fetch_variants):
+                variants = await fetch_variants(anime_id)
+            if variants:
+                candidate_titles = list(variants.get("titles") or [])
+                is_movie = bool(variants.get("is_movie"))
+            if not candidate_titles:
                 title = await anilist_client.fetch_title(anime_id)
                 if title:
-                    resolved_slug = self.slugify(title)
-                    logger.info(
-                        "Resolved slug '%s' for anime_id %s via AniList", resolved_slug, anime_id
-                    )
-            else:
-                # Assume anime_id is already a slug (e.g. "one-piece")
-                resolved_slug = anime_id
+                    candidate_titles = [title]
+        else:
+            # Assume anime_id is already a slug (e.g. "one-piece")
+            candidate_titles = [anime_id]
 
-        if not resolved_slug:
+        candidate_slugs: List[str] = []
+        for title in candidate_titles:
+            s = self.slugify(title)
+            if s and s not in candidate_slugs:
+                candidate_slugs.append(s)
+
+        if not candidate_slugs:
             logger.warning("Could not resolve slug for anime_id %s", anime_id)
             return StreamResult(url="", verified=False, verification_level="not_found")
 
-        # Build a set of candidate episode URLs to try
-        episode_url = self.build_episode_url(resolved_slug, episode)
-        embed_url = await self.extract_wco_embed_link(episode_url)
+        logger.info(
+            "Trying WCO candidates for anime_id %s ep %s: %s (movie=%s)",
+            anime_id, episode, candidate_slugs, is_movie,
+        )
 
-        if embed_url:
-            return StreamResult(
-                url=embed_url,
-                verified=True,
-                verification_level="embed_discovered",
-            )
+        candidate_urls = [
+            self.build_episode_url(s, episode) for s in candidate_slugs
+        ]
+        if is_movie:
+            # Movie pages have no episode segment. Gated on the AniList
+            # format of this exact entry, so a TV series can never fall
+            # through to a same-named movie page.
+            candidate_urls += [
+                f"{self.base_url}/{s}-english-dubbed/" for s in candidate_slugs
+            ]
+
+        for candidate_url in candidate_urls:
+            embed_url = await self.extract_wco_embed_link(candidate_url)
+            if embed_url:
+                return StreamResult(
+                    url=embed_url,
+                    verified=True,
+                    verification_level="embed_discovered",
+                )
 
         # Fallback to a guessed embed URL pattern — this host/path combination
         # has not been confirmed to serve real content for this anime/episode,
