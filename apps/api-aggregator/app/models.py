@@ -1,0 +1,70 @@
+from datetime import datetime
+from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Text, JSON
+from sqlalchemy.orm import declarative_base
+
+from .config import AGGREGATOR_SCHEMA
+
+Base = declarative_base()
+
+
+def _schema():
+    return AGGREGATOR_SCHEMA
+
+
+class Provider(Base):
+    __tablename__ = "providers"
+    __table_args__ = {"schema": AGGREGATOR_SCHEMA}
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(128), nullable=False)
+    protocol = Column(String(32), nullable=False, default="rest")
+    base_url = Column(String(512), nullable=False)
+    auth_type = Column(String(32), default="none")
+    capabilities = Column(JSON, default=list)
+    priority = Column(Integer, default=5)
+    enabled = Column(Boolean, default=True)
+    health_status = Column(String(16), default="unknown")
+    last_checked = Column(DateTime, nullable=True)
+    latency_ms = Column(Float, nullable=True)
+    consecutive_failures = Column(Integer, default=0)
+    circuit_state = Column(String(16), default="closed")
+    circuit_opened_at = Column(DateTime, nullable=True)
+    config = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ProviderSecret(Base):
+    __tablename__ = "provider_secrets"
+    __table_args__ = {"schema": AGGREGATOR_SCHEMA}
+
+    id = Column(String(64), primary_key=True)
+    provider_id = Column(String(64), nullable=False)
+    key_name = Column(String(64), nullable=False)
+    encrypted_value = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Endpoint(Base):
+    __tablename__ = "endpoints"
+    __table_args__ = {"schema": AGGREGATOR_SCHEMA}
+
+    id = Column(String(128), primary_key=True)
+    provider_id = Column(String(64), nullable=False)
+    path = Column(String(512), nullable=False)
+    method = Column(String(8), default="GET")
+    rate_limit_rpm = Column(Integer, default=60)
+    timeout_ms = Column(Integer, default=5000)
+    schema_def = Column(JSON, default=dict)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = {"schema": AGGREGATOR_SCHEMA}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    action = Column(String(64))
+    actor = Column(String(64))
+    detail = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=datetime.utcnow)

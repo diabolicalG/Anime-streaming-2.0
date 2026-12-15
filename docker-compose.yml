@@ -137,6 +137,34 @@ services:
     command: npx concurrently -n be,sch "npm run dev:server" "npm run dev:scheduler"
     restart: unless-stopped
 
+  api-aggregator:
+    build:
+      context: ./apps/api-aggregator
+      dockerfile: Dockerfile
+    container_name: anime_api_aggregator
+    environment:
+      - AGGREGATOR_PORT=8006
+      - DATABASE_URL=postgresql://${DB_USER:-anime_user}:${DB_PASSWORD:-anime_pass}@postgres:5432/anime_streaming?schema=public
+      - REDIS_URL=redis://redis:6379
+      - AGGREGATOR_SECRET_KEY=${AGGREGATOR_SECRET_KEY:-dev-secret-key-change-in-production-32chars!!}
+      - JWT_SECRET=${JWT_SECRET}
+      - AGGREGATOR_SCHEMA=api_aggregator
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ANIME_BACKEND_URL=http://backend:3000
+      - SHIVRA_API_URL=http://shivra:8005
+      - KUHI_API_URL=http://kuhi:8000
+      - MIRURO_API_URL=http://miruro:8001
+      - MOVIEBOX_API_URL=http://moviebox:8002
+      - ANIVEXA_BASE_URL=http://anivexa:4000
+      - ANILIST_API_URL=${ANILIST_API_URL:-https://graphql.anilist.co}
+    expose: ["8006"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   frontend:
     build:
       context: .

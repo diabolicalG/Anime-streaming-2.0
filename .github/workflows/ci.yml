@@ -79,6 +79,23 @@ jobs:
       - name: Frontend tests
         run: npm run test --workspace=apps/frontend
 
+      - name: Setup Python for aggregator
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install aggregator dependencies
+        run: pip install -r apps/api-aggregator/requirements.txt
+
+      - name: Aggregator tests
+        working-directory: apps/api-aggregator
+        env:
+          DATABASE_URL: postgresql://anime_user:anime_pass@localhost:5432/anime_streaming?schema=public
+          REDIS_URL: redis://localhost:6379
+          AGGREGATOR_SECRET_KEY: ci-secret-key-32-chars-minimum!!
+          JWT_SECRET: ci-jwt-secret-at-least-32-chars-long
+        run: python -m pytest -q
+
       - name: Build
         run: |
           npm run build --workspace=apps/backend

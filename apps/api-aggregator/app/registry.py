@@ -1,0 +1,149 @@
+from datetime import datetime
+from sqlalchemy import select
+from .db import SessionLocal
+from .models import Provider, ProviderSecret, Endpoint
+from .security import encrypt_secret, decrypt_secret
+from .circuit_breaker import CircuitBreaker
+
+
+class Registry:
+    def __init__(self):
+        self.circuit_breakers: dict = {}
+
+    def _cb(self, pid: str, threshold: int = 5, cooldown: int = 30) -> CircuitBreaker:
+        if pid not in self.circuit_breakers:
+            self.circuit_breakers[pid] = CircuitBreaker(failure_threshold=threshold, cooldown_seconds=cooldown)
+        return self.circuit_breakers[pid]
+
+    async def list_providers(self):
+        async with SessionLocal() as s:
+            res = await s.execute(select(Provider))
+            rows = res.scalars().all()
+            return [self._to_record(r) for r in rows]
+
+    async def get_provider(self, pid: str):
+        async with SessionLocal() as s:
+            r = await s.get(Provider, pid)
+            if not r:
+                return None
+            return self._to_record(r)
+
+    async def create_provider(self, data: dict):
+        async with SessionLocal() as s:
+            p = Provider(
+                id=data["id"],
+                name=data["name"],
+                protocol=data.get("protocol", "rest"),
+                base_url=data["baseUrl"],
+                auth_type=data.get("authType", "none"),
+                capabilities=data.get("capabilities", []),
+                priority=data.get("priority", 5),
+                enabled=data.get("enabled", True),
+                config=data.get("config", {}),
+            )
+            s.add(p)
+            await s.commit()
+            await s.refresh(p)
+            return self._to_record(p)
+
+    async def update_provider(self, pid: str, data: dict):
+        async with SessionLocal() as s:
+            p = await s.get(Provider, pid)
+            if not p:
+                return None
+            for k, v in data.items():
+                if v is None:
+                    continue
+                if k == "name":
+                    p.name = v
+                elif k == "protocol":
+                    p.protocol = v
+                elif k == "baseUrl":
+                    p.base_url = v
+                elif k == "authType":
+                    p.auth_type = v
+                elif k == "capabilities":
+                    p.capabilities = v
+                elif k == "priority":
+                    p.priority = v
+                elif k == "enabled":
+                    p.enabled = v
+                elif k == "config":
+                    p.config = v
+            await s.commit()
+            await s.refresh(p)
+            return self._to_record(p)
+
+    async def delete_provider(self, pid: str):
+        async with SessionLocal() as s:
+            p = await s.get(Provider, pid)
+            if not p:
+                return False
+            await s.delete(p)
+            await s.commit()
+            self.circuit_breakers.pop(pid, None)
+            return True
+
+    async def store_secret(self, provider_id: str, key_name: str, value: str):
+        import uuid
+        async with SessionLocal() as s:
+            # upsert by provider+key
+            res = await s.execute(select(ProviderSecret).where(ProviderSecret.provider_id == provider_id, ProviderSecret.key_name == key_name))
+            existing = res.scalar_one_or_none()
+            if existing:
+                existing.encrypted_value = encrypt_secret(value)
+                await s.commit()
+                return True
+            sec = ProviderSecret(id=str(uuid.uuid4()), provider_id=provider_id, key_name=key_name, encrypted_value=encrypt_secret(value))
+            s.add(sec)
+            await s.commit()
+            return True
+
+    async def get_secret(self, provider_id: str, key_name: str) -> Optional[str]:
+        async with SessionLocal() as s:
+            res = await s.execute(select(ProviderSecret).where(ProviderSecret.provider_id == provider_id, ProviderSecret.key_name == key_name))
+            sec = res.scalar_one_or_none()
+            if not sec:
+                return None
+            return decrypt_secret(sec.encrypted_value)
+
+    async def update_health(self, pid: str, status: str, latency_ms: float = None, error: str = None):
+        async with SessionLocal() as s:
+            p = await s.get(Provider, pid)
+            if not p:
+                return
+            p.health_status = status
+            p.last_checked = datetime.utcnow()
+            if latency_ms is not None:
+                p.latency_ms = latency_ms
+            if status == "healthy":
+                p.consecutive_failures = 0
+                cb = self._cb(pid)
+                cb.record_success()
+            else:
+                p.consecutive_failures = (p.consecutive_failures or 0) + 1
+                cb = self._cb(pid)
+                cb.record_failure()
+            p.circuit_state = cb.state
+            await s.commit()
+
+    def _to_record(self, r: Provider):
+        cb = self._cb(r.id)
+        cb.state = r.circuit_state or cb.state
+        return {
+            "id": r.id,
+            "name": r.name,
+            "protocol": r.protocol,
+            "base_url": r.base_url,
+            "baseUrl": r.base_url,
+            "auth_type": r.auth_type,
+            "authType": r.auth_type,
+            "capabilities": r.capabilities or [],
+            "priority": r.priority,
+            "enabled": r.enabled,
+            "health_status": r.health_status,
+            "health": {"status": r.health_status, "lastChecked": r.last_checked.isoformat() if r.last_checked else None, "latencyMs": r.latency_ms, "consecutiveFailures": r.consecutive_failures or 0},
+            "circuit_state": r.circuit_state,
+            "circuitBreaker": {"state": r.circuit_state or "closed"},
+            "config": r.config or {},
+        }
