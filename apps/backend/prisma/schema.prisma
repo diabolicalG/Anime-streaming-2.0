@@ -125,6 +125,16 @@ model Comment {
   @@index([animeId, episodeNumber])
 }
 
+model ViewEvent {
+  id        String   @id @default(cuid())
+  animeId   Int
+  viewedAt  DateTime @default(now())
+
+  anime Anime @relation(fields: [animeId], references: [id], onDelete: Cascade)
+
+  @@index([animeId, viewedAt])
+}
+
 enum ReactionType {
   LIKE
   DISLIKE
@@ -222,6 +232,9 @@ model Anime {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   episodes      Episode[]
+  comments      Comment[]
+  viewCount     Int       @default(0)
+  viewEvents    ViewEvent[]
 
   @@index([syncStatus])
   @@index([anilistId])
