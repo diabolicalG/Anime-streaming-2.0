@@ -22,6 +22,10 @@ export const errorHandler = (
   next: NextFunction
 ): void => {
   console.error(`[${new Date().toISOString()}] ${req.method} ${req.path}`, err);
+  console.error('DEBUG err instanceof AppError:', err instanceof AppError);
+  console.error('DEBUG err.constructor.name:', err.constructor.name);
+  console.error('DEBUG err.statusCode:', (err as any).statusCode);
+  console.error('DEBUG err.code:', (err as any).code);
 
   if (err instanceof ZodError) {
     res.status(400).json({
@@ -49,6 +53,7 @@ export const errorHandler = (
   }
 
   if (err instanceof AppError) {
+    console.error('DEBUG -> taking AppError branch');
     res.status(err.statusCode).json({
       success: false,
       error: {
@@ -60,21 +65,12 @@ export const errorHandler = (
     return;
   }
 
+  console.error('DEBUG -> taking 500 branch');
   res.status(500).json({
     success: false,
     error: {
       code: 'INTERNAL_SERVER_ERROR',
       message: env.NODE_ENV === 'production' ? 'An unexpected error occurred' : err.message,
-    },
-  });
-};
-
-export const notFoundHandler = (req: Request, res: Response): void => {
-  res.status(404).json({
-    success: false,
-    error: {
-      code: 'NOT_FOUND',
-      message: `Route ${req.method} ${req.path} not found`,
     },
   });
 };

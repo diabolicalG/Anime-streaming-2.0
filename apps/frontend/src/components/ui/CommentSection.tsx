@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, type FormEvent } from 'react';
-import { send, MessageCircle, User, Clock } from 'lucide-react';
+import { Send, MessageCircle, Clock } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { listComments, createComment, type Comment } from '../../services/api';
 import { useIsCompact } from '../../hooks/useIsCompact';
@@ -190,7 +190,7 @@ export function CommentSection({ animeId, episodeNumber }: CommentSectionProps) 
                 className="kuro-button kuro-button-primary kuro-comment-form-submit"
                 disabled={posting || !content.trim()}
               >
-                {posting ? <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className="kuro-spin" style={{ fontSize: 14 }}>⟳</span> Posting…</span> : <span><send size={14} /> Post</span>}
+                {posting ? <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className="kuro-spin" style={{ fontSize: 14 }}>⟳</span> Posting…</span> : <span><Send size={14} /> Post</span>}
               </button>
             </div>
           </div>

@@ -311,15 +311,6 @@ export const animeController = {
       throw audioFilteredEmptyError(resolution.sources, audio);
     }
 
-    // Track view for popularity ranking (fire-and-forget, non-blocking).
-    const dbAnime = await prisma.anime.findUnique({ where: { anilistId }, select: { id: true } });
-    if (dbAnime) {
-      void prisma.$transaction([
-        prisma.anime.update({ where: { id: dbAnime.id }, data: { viewCount: { increment: 1 } } }),
-        prisma.viewEvent.create({ data: { animeId: dbAnime.id } }),
-      ]).catch(() => undefined);
-    }
-
     res.json({ success: true, data: withProxyUrls(sources) });
   },
 
@@ -332,6 +323,27 @@ export const animeController = {
     if (isNaN(anilistId) || isNaN(epNum)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Invalid AniList ID or episode number');
     }
+
+    // Track view for popularity ranking (fire-and-forget, non-blocking).
+    void (async () => {
+      try {
+        const dbAnime = await prisma.anime.findUnique({
+          where: { anilistId },
+          select: { id: true },
+        });
+        if (dbAnime) {
+          await prisma.$transaction([
+            prisma.anime.update({
+              where: { id: dbAnime.id },
+              data: { viewCount: { increment: 1 } },
+            }),
+            prisma.viewEvent.create({ data: { animeId: dbAnime.id } }),
+          ]);
+        }
+      } catch {
+        // View tracking must never block playback.
+      }
+    })();
 
     const resolved = await mappingService.resolveProviderId(anilistId);
     if (!resolved) {
@@ -719,24 +731,37 @@ export const animeController = {
       });
     }
 
-    const animeIds = viewCounts.map((vc) => vc.animeId);
+    const animeIds = viewCounts.map(
+      (vc: { animeId: number; _count: { id: number } }) => vc.animeId,
+    );
     const animes = await prisma.anime.findMany({
       where: { id: { in: animeIds } },
       select: { id: true, anilistId: true, title: true, image: true, viewCount: true },
     });
 
-    const viewCountMap = new Map(viewCounts.map((vc) => [vc.animeId, vc._count.id]));
+    const viewCountMap = new Map(
+      viewCounts.map((vc: { animeId: number; _count: { id: number } }) => [
+        vc.animeId,
+        vc._count.id,
+      ]),
+    );
     const items = animes
-      .map((a) => ({
-        ...a,
-        viewCountInWindow: viewCountMap.get(a.id) ?? 0,
-      }))
-      .sort((a, b) => (b.viewCountInWindow ?? 0) - (a.viewCountInWindow ?? 0));
+      .map(
+        (a: { id: number; viewCount?: number }) => ({
+          ...a,
+          viewCountInWindow: viewCountMap.get(a.id) ?? 0,
+        }),
+      )
+      .sort(
+        (
+          a: { viewCountInWindow?: number },
+          b: { viewCountInWindow?: number },
+        ) => (b.viewCountInWindow ?? 0) - (a.viewCountInWindow ?? 0),
+      );
 
-    const total = await prisma.viewEvent.groupBy({
-      by: ['animeId'],
-      where,
-    }).then((rows) => rows.length);
+    const total = await prisma.viewEvent
+      .groupBy({ by: ['animeId'], where })
+      .then((rows: { animeId: number }[]) => rows.length);
 
     res.json({
       success: true,
