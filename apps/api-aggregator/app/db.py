@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import re
+from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from sqlalchemy import text
@@ -80,9 +82,52 @@ def _fallback_allowed() -> bool:
     return (not IS_PRODUCTION) and ALLOW_PRIVILEGED_DB_FALLBACK
 
 
+async def _ensure_schema_migrated(admin_engine) -> None:
+    """Run Alembic migrations -- the authoritative schema owner.
+
+    Startup no longer creates tables directly (``create_all`` was removed):
+    the schema is owned exclusively by migrations, so a fresh install is
+    indistinguishable from an upgraded one. Recovery cases:
+    - Legacy installs provisioned by the old ``create_all`` path (tables
+      exist, no ``alembic_version``) are stamped at head, then upgraded.
+    - Interrupted migrations leave Postgres DDL rolled back with the version
+      unchanged, so re-running ``upgrade head`` safely retries.
+
+    Alembic's env drives its own event loop (``asyncio.run``), so the
+    migration runs in a worker thread.
+    """
+    async with admin_engine.connect() as conn:
+        tables_exist = await conn.scalar(
+            text(f"SELECT to_regclass('{AGGREGATOR_SCHEMA}.providers') IS NOT NULL")
+        )
+        version_exists = await conn.scalar(
+            text(f"SELECT to_regclass('{AGGREGATOR_SCHEMA}.alembic_version') IS NOT NULL")
+        )
+    alembic_ini = Path(__file__).resolve().parent.parent / "alembic.ini"
+
+    def _run() -> None:
+        from alembic import command
+        from alembic.config import Config
+
+        cfg = Config(str(alembic_ini))
+        if tables_exist and not version_exists:
+            logger.warning(
+                "Legacy create_all install detected (tables exist, no alembic_version); "
+                "stamping head before upgrade"
+            )
+            command.stamp(cfg, "head")
+        command.upgrade(cfg, "head")
+
+    await asyncio.to_thread(_run)
+    logger.info("Database migrations applied (schema=%s)", AGGREGATOR_SCHEMA)
+
+
 async def init_db():
-    """Provision schema/tables via the privileged bootstrap connection, then
-    switch ALL runtime access to the restricted role.
+    """Apply Alembic migrations via the privileged bootstrap connection,
+    provision the restricted role, then switch ALL runtime access to it.
+
+    Schema is owned exclusively by Alembic migrations (no startup
+    ``create_all``); see ``_ensure_schema_migrated``.
 
     Fails loudly (RuntimeError) if the restricted role cannot be created or
     used. The ONLY exception is a deliberate development escape hatch:
@@ -102,10 +147,8 @@ async def init_db():
     admin_engine = create_async_engine(ASYNC_DATABASE_URL, echo=False, pool_pre_ping=True)
     async with admin_engine.begin() as conn:
         await conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {AGGREGATOR_SCHEMA}"))
-    from .models import Base
-
-    async with admin_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    # Alembic is the authoritative schema owner (create_all removed).
+    await _ensure_schema_migrated(admin_engine)
 
     def _bind(engine):
         global SessionLocal

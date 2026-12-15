@@ -146,7 +146,7 @@ services:
       - AGGREGATOR_PORT=8006
       - DATABASE_URL=postgresql://${DB_USER:-anime_user}:${DB_PASSWORD:-anime_pass}@postgres:5432/anime_streaming?schema=public
       - REDIS_URL=redis://redis:6379
-      - AGGREGATOR_SECRET_KEY=${AGGREGATOR_SECRET_KEY:-dev-secret-key-change-in-production-32chars!!}
+      - AGGREGATOR_SECRET_KEY=${AGGREGATOR_SECRET_KEY:?AGGREGATOR_SECRET_KEY must be set}
       - JWT_SECRET=${JWT_SECRET}
       - AGGREGATOR_SCHEMA=api_aggregator
       - LOG_LEVEL=${LOG_LEVEL:-INFO}

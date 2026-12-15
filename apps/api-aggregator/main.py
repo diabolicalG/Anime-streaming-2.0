@@ -16,7 +16,7 @@ from app.aggregator import AggregationEngine
 from app.orchestration import health_loop
 from app.routers import providers, health, aggregate, auth, sync
 from app.routers.providers import set_registry
-from app.routers.aggregate import set_engine
+from app.routers.aggregate import set_engine, get_engine
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -40,6 +40,32 @@ validate_config()
 check_port(PORT)
 
 registry = Registry()
+_health_task = None
+
+
+async def _start_health_task_once():
+    """Start the background health loop exactly once per process.
+
+    Guards against duplicate loops if the lifespan is re-entered (e.g.
+    repeated TestClient enter/exit in tests).
+    """
+    global _health_task
+    if _health_task is not None and not _health_task.done():
+        return _health_task
+    _health_task = asyncio.create_task(health_loop(registry, HEALTH_CHECK_INTERVAL_SECONDS))
+    return _health_task
+
+
+async def _stop_health_task():
+    global _health_task
+    if _health_task is None:
+        return
+    _health_task.cancel()
+    try:
+        await asyncio.wait_for(asyncio.shield(_health_task), timeout=5)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        pass
+    _health_task = None
 
 
 @asynccontextmanager
@@ -49,13 +75,23 @@ async def lifespan(app: FastAPI):
     set_registry(registry)
     cache = Cache(REDIS_URL, default_ttl=CACHE_DEFAULT_TTL_SECONDS)
     rl = RateLimiter(REDIS_URL)
+    # Startup dependency probe: Redis is deliberately non-fatal (cache /
+    # rate-limit degrade), but surface it loudly with remediation.
+    try:
+        await cache.redis.ping()
+        logger.info("Redis reachable (%s)", REDIS_URL.rsplit('@', 1)[-1])
+    except Exception as e:
+        logger.error(
+            "Redis unreachable (%s): cache, rate-limit and login-throttle will "
+            "degrade (fail-open / in-memory). Check REDIS_URL. Error: %s",
+            REDIS_URL.rsplit('@', 1)[-1], type(e).__name__,
+        )
     engine = AggregationEngine(registry, cache=cache, rate_limiter=rl)
     set_engine(engine)
-    # periodic provider health monitoring (orchestration); never blocks startup
-    health_task = asyncio.create_task(health_loop(registry, HEALTH_CHECK_INTERVAL_SECONDS))
+    await _start_health_task_once()
     logger.info("Platform started on port %s", PORT)
     yield
-    health_task.cancel()
+    await _stop_health_task()
     eng = get_engine()
     if eng is not None:
         await eng.close_adapters()

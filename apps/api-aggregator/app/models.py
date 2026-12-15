@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Text, JSON
+from sqlalchemy import Column, Index, String, Integer, Float, Boolean, DateTime, Text, JSON
 from sqlalchemy.orm import declarative_base
 
 from .config import AGGREGATOR_SCHEMA
@@ -36,7 +36,10 @@ class Provider(Base):
 
 class ProviderSecret(Base):
     __tablename__ = "provider_secrets"
-    __table_args__ = {"schema": AGGREGATOR_SCHEMA}
+    __table_args__ = (
+        Index("ix_provider_secrets_provider_key", "provider_id", "key_name"),
+        {"schema": AGGREGATOR_SCHEMA},
+    )
 
     id = Column(String(64), primary_key=True)
     provider_id = Column(String(64), nullable=False)
