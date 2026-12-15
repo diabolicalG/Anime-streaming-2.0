@@ -251,9 +251,39 @@ export default function AnimeDetailPage() {
 
   const title = anime.title.english || anime.title.romaji || anime.title.userPreferred;
   const dubUnavailable = getDubUnavailable(sourceQuery.error);
+  const bannerArt = anime.bannerImage || anime.coverImage?.extraLarge || anime.coverImage?.large;
 
   return (
     <div className="kuro-container kuro-page kuro-detail-page" style={{ maxWidth: 1400 }}>
+      {/* Cinematic hero banner */}
+      {bannerArt && (
+        <section className="kuro-detail-hero">
+          <div className="kuro-detail-hero-media">
+            <img src={bannerArt} alt={title} loading="eager" decoding="async" />
+            <div className="kuro-detail-hero-overlay" />
+          </div>
+          <div className="kuro-detail-hero-content">
+            <div className="kuro-eyebrow">NOW STREAMING</div>
+            <h1 style={{ margin: '0 0 10px 0', fontSize: 'clamp(28px, 6vw, 40px)', lineHeight: 1.1, letterSpacing: '-.02em' }}>
+              {title}
+            </h1>
+            {anime.averageScore && (
+              <span className="kuro-detail-hero-score">★ {(anime.averageScore / 10).toFixed(1)} / 10</span>
+            )}
+            <div className="kuro-detail-hero-actions" style={{ marginTop: 14, gap: 10, flexWrap: 'wrap' }}>
+              <button
+                className="kuro-button kuro-button-primary"
+                onClick={() => handleEpisodeSelect(selectedEpisode)}
+                style={{ minHeight: 48, padding: '0 20px', fontSize: 15 }}
+              >
+                <Play size={18} fill="currentColor" /> Watch Episode {selectedEpisode}
+              </button>
+              <WatchlistButton animeId={id} />
+            </div>
+          </div>
+        </section>
+      )}
+
       <DetailHeader anime={anime} />
 
       {/* ================= MOBILE: SINGLE COLUMN LAYOUT ================= */}

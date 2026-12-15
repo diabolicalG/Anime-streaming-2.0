@@ -11,6 +11,7 @@ import RegisterPage from './pages/RegisterPage';
 import SearchPage from './pages/SearchPage';
 import BrowsePage from './pages/BrowsePage';
 import SeasonalPage from './pages/SeasonalPage';
+import TrendingPage from './pages/TrendingPage';
 import AnimeDetailPage from './pages/AnimeDetailPage';
 import WatchPage from './pages/WatchPage';
 import HistoryPage from './pages/HistoryPage';
@@ -139,6 +140,7 @@ export default function App() {
       <Route element={<Shell />}>
         <Route path="/" element={<WelcomePage />} />
         <Route path="/anime" element={<HomePage />} />
+        <Route path="/trending" element={<TrendingPage />} />
         <Route path="/movies" element={<MoviesPage />} />
         <Route path="/movies/:subjectId" element={<MovieDetailPage />} />
         <Route path="/search" element={<SearchPage />} />

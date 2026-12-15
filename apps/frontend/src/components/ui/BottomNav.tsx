@@ -9,7 +9,7 @@ interface BottomNavItem {
 
 const BOTTOM_NAV_ITEMS: BottomNavItem[] = [
   { to: '/', label: 'Home', icon: Home },
-  { to: '/anime', label: 'Trending', icon: TrendingUp },
+  { to: '/trending', label: 'Trending', icon: TrendingUp },
   { to: '/seasonal', label: 'Schedule', icon: Calendar },
   { to: '/watchlist', label: 'Library', icon: Bookmark },
   { to: '/search', label: 'Search', icon: Search },

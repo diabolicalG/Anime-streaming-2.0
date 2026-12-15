@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { anilistApi } from '../services/anilist';
+import { fetchPopular, type PopularAnimeItem } from '../services/api';
 import type { AniListMedia, MediaStatus, MediaFormat } from '../types/streaming';
 import { AnimeCard } from '../components/ui/AnimeCard';
 import { CardGridSkeleton } from '../components/ui/Skeleton';
 import { PageEmpty } from '../components/ui/PageEmpty';
 import { PageError } from '../components/ui/PageError';
+import { SectionHead } from '../components/ui/SectionHead';
 
 const GENRES = [
   'Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mystery',
@@ -23,6 +25,34 @@ const FORMAT_OPTIONS: MediaFormat[] = [
 ];
 
 const EMPTY_FILTERS = { genre: '', status: '', format: '', season: '', year: '' };
+
+function popularItemToMedia(item: PopularAnimeItem): AniListMedia {
+  return {
+    id: item.anilistId,
+    idMal: 0,
+    title: { romaji: item.title, english: null, native: null, userPreferred: item.title },
+    synonyms: [],
+    coverImage: { large: item.image ?? undefined, medium: item.image ?? undefined, extraLarge: item.image ?? undefined, color: undefined },
+    bannerImage: undefined,
+    description: undefined,
+    status: 'RELEASING',
+    format: 'TV',
+    episodes: undefined,
+    duration: undefined,
+    season: undefined,
+    seasonYear: undefined,
+    genres: [],
+    averageScore: undefined,
+    meanScore: undefined,
+    popularity: item.viewCountInWindow,
+    startDate: { year: undefined, month: undefined, day: undefined },
+    endDate: undefined,
+    studios: { nodes: [] },
+    nextAiringEpisode: undefined,
+    trailer: undefined,
+    tags: [],
+  } as unknown as AniListMedia;
+}
 
 function parseFilters(params: URLSearchParams) {
   return {
@@ -82,7 +112,22 @@ export default function BrowsePage() {
     staleTime: 30 * 60 * 1000,
   });
 
+  // Popular collection (time-windowed, all-time)
+  const popularQuery = useInfiniteQuery({
+    queryKey: ['browse', 'popular', 'all'],
+    queryFn: async ({ pageParam = 1 }) =>
+      fetchPopular('all', pageParam, 20),
+    getNextPageParam: (last) =>
+      last.page < last.totalPages ? last.page + 1 : undefined,
+    initialPageParam: 1,
+    staleTime: 30 * 60 * 1000,
+  });
+
   const items = query.data?.pages.flatMap((page) => page.media) ?? [];
+  const popularItems = useMemo(
+    () => popularQuery.data?.pages.flatMap((page) => page.items.map(popularItemToMedia)) ?? [],
+    [popularQuery.data],
+  );
 
   const reset = () => {
     const next = new URLSearchParams(params);
@@ -109,6 +154,37 @@ export default function BrowsePage() {
           no-match recovery, and end-of-results share one visual grammar.
         </p>
       </div>
+
+      {/* Popular collection */}
+      <section className="kuro-section" style={{ marginBottom: 20 }}>
+        {popularQuery.isLoading ? (
+          <CardGridSkeleton count={8} compact />
+        ) : popularQuery.isError ? (
+          <PageError
+            message="Unable to load popular titles."
+            retry={() => popularQuery.refetch()}
+          />
+        ) : (
+          <>
+            <SectionHead eyebrow="POPULAR" title="Popular Now" />
+            <div className="kuro-card-grid kuro-rail" style={{ gap: 8 }}>
+              {popularItems.map((anime: AniListMedia) => (
+                <AnimeCard key={anime.id} anime={anime} compact />
+              ))}
+            </div>
+            {popularQuery.hasNextPage && (
+              <button
+                type="button"
+                className="kuro-button kuro-button-primary"
+                style={{ margin: '24px auto 0', display: 'flex' }}
+                onClick={() => popularQuery.fetchNextPage()}
+              >
+                {popularQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </button>
+            )}
+          </>
+        )}
+      </section>
 
       <section className="kuro-section kuro-panel">
         <div className="kuro-toolbar">
