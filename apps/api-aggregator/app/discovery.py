@@ -27,4 +27,3 @@ async def discover(registry: Registry):
             })
         except Exception:
             pass
-EOF_MARKER = None

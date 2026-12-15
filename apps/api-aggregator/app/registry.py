@@ -1,18 +1,23 @@
 from datetime import datetime
+from typing import Optional
 from sqlalchemy import select
 from .db import SessionLocal
 from .models import Provider, ProviderSecret, Endpoint
 from .security import encrypt_secret, decrypt_secret
 from .circuit_breaker import CircuitBreaker
+from .config import CIRCUIT_FAILURE_THRESHOLD, CIRCUIT_COOLDOWN_SECONDS
 
 
 class Registry:
     def __init__(self):
         self.circuit_breakers: dict = {}
 
-    def _cb(self, pid: str, threshold: int = 5, cooldown: int = 30) -> CircuitBreaker:
+    def _cb(self, pid: str, threshold: int = None, cooldown: int = None) -> CircuitBreaker:
         if pid not in self.circuit_breakers:
-            self.circuit_breakers[pid] = CircuitBreaker(failure_threshold=threshold, cooldown_seconds=cooldown)
+            self.circuit_breakers[pid] = CircuitBreaker(
+                failure_threshold=threshold if threshold is not None else CIRCUIT_FAILURE_THRESHOLD,
+                cooldown_seconds=cooldown if cooldown is not None else CIRCUIT_COOLDOWN_SECONDS,
+            )
         return self.circuit_breakers[pid]
 
     async def list_providers(self):
@@ -106,6 +111,21 @@ class Registry:
             if not sec:
                 return None
             return decrypt_secret(sec.encrypted_value)
+
+    async def get_secrets(self, provider_id: str) -> dict:
+        """Return all decrypted secrets for a provider as {key_name: value}.
+
+        Used internally by adapters only; values are never exposed via API responses.
+        """
+        async with SessionLocal() as s:
+            res = await s.execute(select(ProviderSecret).where(ProviderSecret.provider_id == provider_id))
+            out = {}
+            for sec in res.scalars().all():
+                try:
+                    out[sec.key_name] = decrypt_secret(sec.encrypted_value)
+                except Exception:
+                    continue
+            return out
 
     async def update_health(self, pid: str, status: str, latency_ms: float = None, error: str = None):
         async with SessionLocal() as s:

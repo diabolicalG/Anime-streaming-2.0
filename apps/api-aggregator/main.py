@@ -1,10 +1,11 @@
 import socket
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import PORT, REDIS_URL, CACHE_DEFAULT_TTL_SECONDS
+from app.config import PORT, REDIS_URL, CACHE_DEFAULT_TTL_SECONDS, HEALTH_CHECK_INTERVAL_SECONDS
 from app.logging_config import setup_logging
 from app.db import init_db
 from app.registry import Registry
@@ -12,7 +13,8 @@ from app.discovery import discover
 from app.cache import Cache
 from app.rate_limiter import RateLimiter
 from app.aggregator import AggregationEngine
-from app.routers import providers, health, aggregate, auth
+from app.orchestration import health_loop
+from app.routers import providers, health, aggregate, auth, sync
 from app.routers.providers import set_registry
 from app.routers.aggregate import set_engine
 
@@ -46,8 +48,11 @@ async def lifespan(app: FastAPI):
     rl = RateLimiter(REDIS_URL)
     engine = AggregationEngine(registry, cache=cache, rate_limiter=rl)
     set_engine(engine)
+    # periodic provider health monitoring (orchestration); never blocks startup
+    health_task = asyncio.create_task(health_loop(registry, HEALTH_CHECK_INTERVAL_SECONDS))
     logger.info("Platform started on port %s", PORT)
     yield
+    health_task.cancel()
     await cache.close()
     await rl.close()
 
@@ -66,6 +71,7 @@ app.include_router(auth.router)
 app.include_router(providers.router)
 app.include_router(health.router)
 app.include_router(aggregate.router)
+app.include_router(sync.router)
 
 
 @app.get("/")

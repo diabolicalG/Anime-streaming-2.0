@@ -39,7 +39,7 @@ ENV = env("NODE_ENV", env("ENV", "development"))
 DISCOVERY_TARGETS = [
     {"id": "anime-backend", "name": "Anime Backend", "protocol": "rest", "base_url_env": "ANIME_BACKEND_URL", "default_url": "http://localhost:3000", "health_path": "/api/health", "capabilities": ["metadata", "episodes", "stream"], "priority": 1},
     {"id": "shivra", "name": "Shivra", "protocol": "rest", "base_url_env": "SHIVRA_API_URL", "default_url": "http://127.0.0.1:8005", "health_path": "/health", "capabilities": ["dub", "embed"], "priority": 5},
-    {"id": "kuhi", "name": "Kuhi", "protocol": "rest", "base_url_env": "KUHI_API_URL", "default_url": "http://localhost:8000", "health_path": "/health", "capabilities": ["stream"], "priority": 4},
+    {"id": "kuhi", "name": "Kuhi", "protocol": "rest", "base_url_env": "KUHI_API_URL", "default_url": "http://localhost:8000", "health_path": "/", "capabilities": ["stream"], "priority": 4},
     {"id": "miruro", "name": "Miruro", "protocol": "rest", "base_url_env": "MIRURO_API_URL", "default_url": "http://localhost:8001", "health_path": "/", "capabilities": ["stream"], "priority": 3},
     {"id": "moviebox", "name": "MovieBox", "protocol": "rest", "base_url_env": "MOVIEBOX_API_URL", "default_url": "http://localhost:8002", "health_path": "/health", "capabilities": ["movie", "series"], "priority": 2},
     {"id": "anivexa", "name": "Anivexa", "protocol": "rest", "base_url_env": "ANIVEXA_BASE_URL", "default_url": "http://localhost:4000", "health_path": "/", "capabilities": ["stream"], "priority": 2},

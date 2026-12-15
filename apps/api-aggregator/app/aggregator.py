@@ -84,7 +84,16 @@ class AggregationEngine:
             if cached is not None:
                 CACHE_HITS.inc()
                 return {"status": 200, "data": cached, "cached": True, "latencyMs": 0}
-        adapter = get_adapter(record, timeout_ms=timeout_ms)
+        # inject decrypted secrets for adapter auth (never returned to callers)
+        secrets = {}
+        get_secrets = getattr(self.registry, "get_secrets", None)
+        if get_secrets is not None:
+            try:
+                secrets = await get_secrets(pid)
+            except Exception:
+                secrets = {}
+        adapter_record = {**record, "secrets": secrets}
+        adapter = get_adapter(adapter_record, timeout_ms=timeout_ms)
         # health path? use provided path
         start = time.monotonic()
         try:
