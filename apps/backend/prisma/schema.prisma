@@ -23,6 +23,7 @@ model User {
   preferences   UserPreferences?
   refreshTokens RefreshToken[]
   reactions     EpisodeReaction[]
+  comments      Comment[]
 
   @@index([email])
   @@index([username])
@@ -105,6 +106,23 @@ enum Role {
   USER
   ADMIN
   MODERATOR
+}
+
+model Comment {
+  id            String   @id @default(cuid())
+  userId        String
+  animeId       Int
+  episodeNumber Int?
+  content       String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  anime  Anime  @relation(fields: [animeId], references: [id], onDelete: Cascade)
+
+  @@index([animeId, createdAt])
+  @@index([userId])
+  @@index([animeId, episodeNumber])
 }
 
 enum ReactionType {

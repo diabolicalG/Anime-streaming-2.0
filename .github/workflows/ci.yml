@@ -85,7 +85,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install aggregator dependencies
-        run: pip install -r apps/api-aggregator/requirements.txt ruff
+        run: pip install -r apps/api-aggregator/requirements.txt "ruff==0.17.7"
 
       - name: Aggregator lint
         working-directory: apps/api-aggregator
