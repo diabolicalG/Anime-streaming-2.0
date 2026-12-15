@@ -1,0 +1,26 @@
+services:
+  shivra-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: shivra-api:latest
+    restart: unless-stopped
+    ports:
+      - "8005:8005"
+    environment:
+      PORT: 8005
+      HOST: 0.0.0.0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      ANILIST_URL: ${ANILIST_URL:-https://graphql.anilist.co}
+      ANILIST_TIMEOUT: ${ANILIST_TIMEOUT:-30}
+      ANILIST_CACHE_TTL: ${ANILIST_CACHE_TTL:-3600}
+      WCO_BASE_URL: ${WCO_BASE_URL:-https://www.wcostream.tv}
+      WCO_TIMEOUT: ${WCO_TIMEOUT:-15}
+      SCHEDULE_TIMEZONE: ${SCHEDULE_TIMEZONE:-Africa/Nairobi}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
