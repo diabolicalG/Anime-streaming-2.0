@@ -9,7 +9,8 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(
       <div
         ref={ref}
         className={cn(
-          'bg-gray-900/50 backdrop-blur-sm border border-gray-800 rounded-xl overflow-hidden transition-all hover:border-gray-700',
+          'border border-[var(--kuro-border)] rounded-[var(--kuro-radius-card)] overflow-hidden transition-all hover:border-[var(--kuro-border-strong)]',
+          'bg-[var(--kuro-surface-2)]',
           className
         )}
         {...props}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Play, Info, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../services/api';
@@ -6,6 +6,11 @@ import { anilistApi } from '../services/anilist';
 import { AnimeCard } from '../components/ui/AnimeCard';
 import { AnimeRail } from '../components/ui/AnimeRail';
 import { ContinueWatchingCard } from '../components/ui/ContinueWatchingCard';
+import { SectionHead } from '../components/ui/SectionHead';
+import { PageContainer } from '../components/ui/PageContainer';
+import { HeroSkeleton, RowSkeleton } from '../components/ui/Skeleton';
+import { PageEmpty } from '../components/ui/PageEmpty';
+import { PageError } from '../components/ui/PageError';
 import type { AniListMedia } from '../types/streaming';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -38,11 +43,26 @@ type HistoryItem = {
   watchedAt?: string;
 };
 
+function stripHtml(s?: string | null): string {
+  return (s ?? '').replace(/<[^>]*>/g, '').trim();
+}
+
+function metaText(media: AniListMedia): string[] {
+  const parts: string[] = [];
+  if (media.seasonYear) parts.push(String(media.seasonYear));
+  if (media.format) parts.push(media.format);
+  const genres = (media.genres ?? []).slice(0, 2);
+  if (genres.length) parts.push(genres.join(' · '));
+  if (media.episodes) parts.push(`${media.episodes} eps`);
+  if (media.averageScore) parts.push(`★ ${(media.averageScore / 10).toFixed(1)}`);
+  return parts;
+}
+
 export default function HomePage() {
   const season = currentSeason();
   const year = new Date().getFullYear();
 
-  // Queries
+  // Queries — preserved data contracts and TanStack Query caching.
   const seasonal = useQuery({
     queryKey: ['home', 'seasonal', season, year],
     queryFn: () => anilistApi.seasonal(season, year, 1, 20),
@@ -87,21 +107,18 @@ export default function HomePage() {
   }, [seasonal.data, upcoming.data, justCompleted.data]);
   const eligible = useMemo(() => eligibleMedia(allMedia), [allMedia]);
 
+  // Dedup tracking so anime don't repeat across sections.
+  const shownIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (eligible[0]) ids.add(eligible[0].id);
+    return ids;
+  }, [eligible]);
+
   // Hero scroll-snap state
   const heroRef = useRef<HTMLDivElement>(null);
   const [heroIndex, setHeroIndex] = useState(0);
   const heroSlideCount = eligible.length;
 
-  // Tab states
-  const [latestTab, setLatestTab] = useState<'all' | 'trending' | 'sub' | 'dub'>('all');
-  const [newTab, setNewTab] = useState<'new' | 'added' | 'completed'>('new');
-
-  // Filter flags (backend data availability)
-  const hasAudioData = false; // StreamSource.audio not populated by backend
-  const hasTrendingData = true;
-  const hasDayWeekMonth = false; // AniList doesn't provide time-windowed popularity
-
-  // Scroll hero to index
   const scrollToHero = (index: number) => {
     setHeroIndex(index);
     if (heroRef.current && typeof heroRef.current.scrollTo === 'function') {
@@ -141,298 +158,359 @@ export default function HomePage() {
     startRotation();
   };
 
-  // Auto-rotate hero
   useEffect(() => {
     startRotation();
     return () => stopRotation();
   }, [heroSlideCount]);
 
-  // Pause on visibility change
   useEffect(() => {
     const onVisibility = () => {
-      if (document.hidden) {
-        stopRotation();
-      } else {
-        startRotation();
-      }
+      if (document.hidden) stopRotation();
+      else startRotation();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [heroSlideCount]);
 
-  // Detect scroll position for hero dots
   useEffect(() => {
     if (!heroRef.current) return;
     const onScroll = () => {
       const { scrollLeft, clientWidth } = heroRef.current!;
-      if (clientWidth > 0) {
-        setHeroIndex(Math.round(scrollLeft / clientWidth));
-      }
+      if (clientWidth > 0) setHeroIndex(Math.round(scrollLeft / clientWidth));
     };
     heroRef.current.addEventListener('scroll', onScroll);
     return () => {
-      if (heroRef.current) {
-        heroRef.current.removeEventListener('scroll', onScroll);
-      }
+      if (heroRef.current) heroRef.current.removeEventListener('scroll', onScroll);
     };
   }, []);
 
+  // ---- CONTINUE WATCHING (Issue 6) ----
+  const historyItems = (history.data ?? []).slice(0, 6);
+  const continueWatchingEntries = historyItems.map((item) => {
+    const media = catalogById.get(item.animeId);
+    return {
+      item,
+      title: media?.title.english || media?.title.romaji || media?.title.userPreferred,
+      cover: media?.coverImage?.large || media?.coverImage?.medium || null,
+      duration: media?.duration ?? null,
+    };
+  });
+
+  // ---- LATEST EPISODES (Issue 4) ----
+  const latestMedia = eligible.slice(1, 9);
+
+  // ---- TRENDING / POPULAR (Issue 5) ----
+  const trendingMedia = useMemo(() => {
+    const seen = new Set<number>(shownIds);
+    return [...allMedia]
+      .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
+      .filter((m) => !seen.has(m.id))
+      .slice(0, 10);
+  }, [allMedia, shownIds]);
+
+  // ---- NEW & COMPLETED (Issue 3/5) ----
+  const [newTab, setNewTab] = useState<'new' | 'completed'>('new');
+  const newMedia = allMedia.slice(0, 8);
+  const completedMedia = justCompleted.data?.media?.slice(0, 8) ?? [];
+
+  // ---- TOP ANIME (Issue 5) ----
+  const topMedia = useMemo(() => {
+    const seen = new Set<number>(shownIds);
+    trendingMedia.forEach((m) => seen.add(m.id));
+    return [...allMedia]
+      .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
+      .filter((m) => !seen.has(m.id))
+      .slice(0, 10);
+  }, [allMedia, shownIds, trendingMedia]);
+
   return (
     <div className="kuro-page">
-      <div className="kuro-container">
-        {/* Hero — scroll-snap swipeable carousel */}
-        <section className="kuro-hero kuro-hero-snap" aria-label="Featured premieres">
-          <div
-            ref={heroRef}
-            className="kuro-hero-slides"
-          >
-            {eligible.map((media, index) => {
-              const art = media.bannerImage || media.coverImage?.extraLarge || media.coverImage?.large;
-              return (
-                <div
-                  key={media.id}
-                  className={`kuro-hero-slide ${index === heroIndex ? 'is-active' : ''}`}
-                  style={{ flex: '0 0 100%', width: '100%' }}
-                >
-                  {index === heroIndex && (
-                    <>
-                      {art && (
-                        <div className="kuro-hero-media">
-                          <img
-                            src={art}
-                            alt={media.title.userPreferred}
-                            loading={index === 0 ? 'eager' : 'lazy'}
-                            fetchPriority={index === 0 ? 'high' : undefined}
-                          />
-                        </div>
-                      )}
-                      <div className="kuro-hero-overlay" />
-                      <div className="kuro-hero-content">
-                        <div className="kuro-eyebrow">FEATURED</div>
-                        <h1>{media.title.userPreferred}</h1>
-                        <p>
-                          {media.description
-                            ? media.description.replace(/<[^>]*>/g, '').slice(0, 300)
-                            : 'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
-                        </p>
-                        <div className="kuro-meta-row">
-                          <strong>{media.status.replace(/_/g, ' ') ?? 'RELEASING'}</strong>
-                          <span>•</span>
-                          <span>{media.episodes ?? '—'} episodes</span>
-                          <span>•</span>
-                          <span>Sub / Dub</span>
-                          {media.averageScore ? (
-                            <>
-                              <span>•</span>
-                              <span>{(media.averageScore / 10).toFixed(1)} score</span>
-                            </>
-                          ) : null}
-                        </div>
-                        <div className="kuro-hero-actions">
-                          <a href={'/watch/' + media.id + '/1'} className="kuro-button kuro-button-primary">
-                            <Play size={16} fill="currentColor" /> Watch Now
-                          </a>
-                          <a href={'/anime/' + media.id} className="kuro-button">
-                            <Info size={16} /> More info
-                          </a>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    className="kuro-hero-dot"
-                    aria-current={index === heroIndex ? 'true' : undefined}
-                    onClick={() => scrollToHero(index)}
-                  />
-                </div>
-              );
-            })}
-          </div>
-          {heroSlideCount > 1 && (
-            <div className="kuro-hero-nav">
-              <button type="button" onClick={prevHero} aria-label="Previous">
-                <ChevronLeft size={20} />
-              </button>
-              <button type="button" onClick={nextHero} aria-label="Next">
-                <ChevronRight size={20} />
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* Continue Watching */}
-        <section className="kuro-section">
-          <div className="kuro-section-head">
-            <div>
-              <div className="kuro-eyebrow">CONTINUE WATCHING</div>
-              <h2>Continue Watching</h2>
-            </div>
-            <a className="kuro-text-link" href="/history">Open history</a>
-          </div>
-          {(history.data ?? []).length === 0 ? (
-            <div className="kuro-panel">
-              <div className="kuro-eyebrow" style={{ marginBottom: 10 }}>CONTINUE WATCHING</div>
-              <h3 style={{ margin: '0 0 8px 0', color: '#fff' }}>Pick up where you left off</h3>
-              <p className="kuro-page-copy" style={{ margin: 0 }}>
-                Returning users see Continue Watching first. Start a title to make this lane personal.
-              </p>
-            </div>
-          ) : (
-            <div className="kuro-card-grid">
-              {(history.data ?? [])
-                .slice(0, 6)
-                .map((item) => {
-                  const media = catalogById.get(item.animeId);
+      <PageContainer>
+        {/* ===== HERO ===== */}
+        <section className="kuro-section" style={{ marginBottom: 28 }}>
+          {seasonal.isLoading ? (
+            <HeroSkeleton />
+          ) : seasonal.isError ? (
+            <PageError
+              message="Unable to load the featured lineup. Try again."
+              retry={() => void seasonal.refetch()}
+            />
+          ) : eligible.length > 0 ? (
+            <>
+              <div
+                className="kuro-hero"
+                style={{
+                  minHeight: 320,
+                  borderRadius: 'var(--kuro-radius-panel)',
+                  overflow: 'hidden',
+                  border: '1px solid var(--kuro-border)',
+                }}
+              >
+                {eligible.map((media, index) => {
+                  const art =
+                    media.bannerImage ||
+                    media.coverImage?.extraLarge ||
+                    media.coverImage?.large;
+                  const title = media.title.userPreferred;
+                  const synopsis = stripHtml(media.description).slice(0, 220);
+                  const meta = metaText(media);
                   return (
-                    <ContinueWatchingCard
-                      key={item.animeId + '-' + item.episode}
-                      item={item}
-                      href={'/watch/' + item.animeId + '/' + item.episode}
-                      title={media?.title.english || media?.title.romaji || media?.title.userPreferred}
-                      cover={media?.coverImage?.large || media?.coverImage?.medium || null}
-                      duration={media?.duration ?? null}
-                    />
+                    <div
+                      key={media.id}
+                      className={`kuro-hero-slide ${index === heroIndex ? 'is-active' : ''}`}
+                      style={{ flex: '0 0 100%', width: '100%' }}
+                    >
+                      {index === heroIndex && (
+                        <>
+                          {art && (
+                            <div className="kuro-hero-media">
+                              <img
+                                src={art}
+                                alt={title}
+                                loading={index === 0 ? 'eager' : 'lazy'}
+                                fetchPriority={index === 0 ? 'high' : undefined}
+                                decoding="async"
+                              />
+                            </div>
+                          )}
+                          <div className="kuro-hero-overlay" />
+                          <div className="kuro-hero-content">
+                            <div className="kuro-eyebrow">FEATURED</div>
+                            <h1
+                              style={{
+                                margin: '0 0 10px 0',
+                                fontSize: 'clamp(24px, 5vw, 36px)',
+                                lineHeight: 1.1,
+                                letterSpacing: '-.02em',
+                              }}
+                            >
+                              {title}
+                            </h1>
+                            <p
+                              className="kuro-page-copy"
+                              style={{
+                                margin: '0 0 14px 0',
+                                fontSize: 13,
+                                lineHeight: 1.55,
+                                maxWidth: '90%',
+                              }}
+                            >
+                              {synopsis ||
+                                'A focused anime streaming experience built around discovery, momentum, and cinematic playback.'}
+                            </p>
+                            <div
+                              className="kuro-meta-row"
+                              style={{
+                                marginBottom: 14,
+                                flexWrap: 'wrap',
+                                gap: '8px 12px',
+                              }}
+                            >
+                              {meta.map((part, i) => (
+                                <Fragment key={i}>
+                                  <span>{part}</span>
+                                  {i < meta.length - 1 && (
+                                    <span style={{ color: 'var(--kuro-muted-2)' }}>
+                                      •
+                                    </span>
+                                  )}
+                                </Fragment>
+                              ))}
+                            </div>
+                            <div
+                              className="kuro-hero-actions"
+                              style={{ gap: 10, flexWrap: 'wrap' }}
+                            >
+                              <a
+                                href={`/watch/${media.id}/1`}
+                                className="kuro-button kuro-button-primary"
+                                style={{ minHeight: 44, padding: '0 18px', fontSize: 14 }}
+                              >
+                                <Play size={16} fill="currentColor" />
+                                Watch Now
+                              </a>
+                              <a
+                                href={`/anime/${media.id}`}
+                                className="kuro-button"
+                                style={{ minHeight: 44, padding: '0 18px', fontSize: 14 }}
+                              >
+                                <Info size={16} /> Details
+                              </a>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
                   );
                 })}
-            </div>
+                {heroSlideCount > 1 && (
+                  <div className="kuro-hero-dots" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: 8, zIndex: 5 }}>
+                    {eligible.map((_, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        className={`kuro-hero-dot${i === heroIndex ? ' is-active' : ''}`}
+                        onClick={() => scrollToHero(i)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              {heroSlideCount > 1 && (
+                <div className="kuro-hero-nav" style={{ marginTop: 10, justifyContent: 'center', gap: 8 }}>
+                  <button type="button" onClick={prevHero} aria-label="Previous">
+                    <ChevronLeft size={20} />
+                  </button>
+                  <button type="button" onClick={nextHero} aria-label="Next">
+                    <ChevronRight size={20} />
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <PageEmpty message="No featured titles available right now." />
           )}
         </section>
 
-        {/* Latest Episode — tabs (All / Sub / Dub / Trending, only supported) */}
-        <section className="kuro-section">
-          <div className="kuro-section-head">
-            <div>
-              <div className="kuro-eyebrow">LATEST EPISODE</div>
-              <h2>Latest Episode</h2>
+        {/* ===== CONTINUE WATCHING ===== */}
+        {history.isLoading ? (
+          <RowSkeleton title="Continue Watching" eyebrow="RESUME" count={6} />
+        ) : history.isError ? (
+          <PageError
+            message="Unable to load your history. Try again."
+            retry={() => void history.refetch()}
+          />
+        ) : continueWatchingEntries.length > 0 ? (
+          <section className="kuro-section" style={{ marginBottom: 28 }}>
+            <SectionHead eyebrow="RESUME" title="Continue Watching">
+              <a href="/history" className="kuro-text-link" style={{ fontSize: 12 }}>
+                View all →
+              </a>
+            </SectionHead>
+            <div className="kuro-card-grid kuro-rail">
+              {continueWatchingEntries.map(({ item, title, cover, duration }) => (
+                <ContinueWatchingCard
+                  key={item.animeId + '-' + item.episode}
+                  item={item}
+                  href={`/watch/${item.animeId}/${item.episode}`}
+                  title={title}
+                  cover={cover}
+                  duration={duration}
+                />
+              ))}
             </div>
-            <div className="kuro-tabs">
-              <button type="button" className={latestTab === 'all' ? 'is-active' : ''} onClick={() => setLatestTab('all')}>
-                All
-              </button>
-              {hasAudioData && (
-                <>
-                  <button type="button" className={latestTab === 'sub' ? 'is-active' : ''} onClick={() => setLatestTab('sub')}>
-                    Sub
-                  </button>
-                  <button type="button" className={latestTab === 'dub' ? 'is-active' : ''} onClick={() => setLatestTab('dub')}>
-                    Dub
-                  </button>
-                </>
-              )}
-              {hasTrendingData && (
-                <button type="button" className={latestTab === 'trending' ? 'is-active' : ''} onClick={() => setLatestTab('trending')}>
-                  Trending
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="kuro-card-grid">
-            {eligible.slice(0, 8).map((media) => (
-              <AnimeCard key={media.id} anime={media} compact />
-            ))}
-          </div>
-        </section>
-
-        {/* Trending — horizontal rail */}
-        <AnimeRail title="Trending" eyebrow="TRENDING" items={eligible.slice(0, 10)} rail />
-
-        {/* Upcoming Anime */}
-        {upcoming.data?.media?.length && (
-          <section className="kuro-section">
-            <div className="kuro-section-head">
-              <div>
-                <div className="kuro-eyebrow">UPCOMING</div>
-                <h2>Upcoming Anime</h2>
-              </div>
-              <a className="kuro-text-link" href="/seasonal">View All →</a>
-            </div>
-            <AnimeRail title="Upcoming" eyebrow="THIS SEASON" items={upcoming.data.media} rail />
           </section>
-        )}
+        ) : null}
 
-        {/* Tabbed section: New Release / Newly Added / Just Completed */}
-        <section className="kuro-section">
-          <div className="kuro-section-head">
-            <div>
-              <div className="kuro-eyebrow">NEW &amp; COMPLETED</div>
-              <h2>New Releases</h2>
-            </div>
-            <div className="kuro-tabs">
-              <button type="button" className={newTab === 'new' ? 'is-active' : ''} onClick={() => setNewTab('new')}>
+        {/* ===== LATEST EPISODES ===== */}
+        {seasonal.isLoading ? (
+          <RowSkeleton title="Latest Episodes" eyebrow="NEW" count={8} />
+        ) : seasonal.isError ? (
+          <PageError
+            message="Unable to load latest episodes. Try again."
+            retry={() => void seasonal.refetch()}
+          />
+        ) : latestMedia.length > 0 ? (
+          <section className="kuro-section" style={{ marginBottom: 28 }}>
+            <SectionHead eyebrow="NEW" title="Latest Episodes">
+              <a href="/seasonal" className="kuro-text-link" style={{ fontSize: 12 }}>
+                View all →
+              </a>
+            </SectionHead>
+            <AnimeRail
+              title="Latest Episodes"
+              eyebrow="NEW"
+              items={latestMedia}
+              rail
+            />
+          </section>
+        ) : null}
+
+        {/* ===== TRENDING ===== */}
+        {trendingMedia.length > 0 ? (
+          <section className="kuro-section" style={{ marginBottom: 28 }}>
+            <SectionHead eyebrow="TRENDING" title="Trending Now">
+              <a href="/browse" className="kuro-text-link" style={{ fontSize: 12 }}>
+                View all →
+              </a>
+            </SectionHead>
+            <AnimeRail title="Trending" eyebrow="TRENDING" items={trendingMedia} rail />
+          </section>
+        ) : null}
+
+        {/* ===== NEW & COMPLETED ===== */}
+        <section className="kuro-section" style={{ marginBottom: 28 }}>
+          <SectionHead eyebrow="NEW &amp; COMPLETED" title="New Releases">
+            <div className="kuro-tabs" style={{ marginBottom: 0 }}>
+              <button
+                type="button"
+                className={newTab === 'new' ? 'is-active' : ''}
+                onClick={() => setNewTab('new')}
+              >
                 New Release
               </button>
-              <button type="button" className={newTab === 'added' ? 'is-active' : ''} onClick={() => setNewTab('added')}>
-                Newly Added
-              </button>
-              <button type="button" className={newTab === 'completed' ? 'is-active' : ''} onClick={() => setNewTab('completed')}>
+              <button
+                type="button"
+                className={newTab === 'completed' ? 'is-active' : ''}
+                onClick={() => setNewTab('completed')}
+              >
                 Just Completed
               </button>
             </div>
-          </div>
+          </SectionHead>
           <div className="kuro-card-grid">
-            {newTab === 'new' && allMedia.slice(0, 8).map((media) => (
-              <AnimeCard key={media.id} anime={media} compact />
-            ))}
-            {newTab === 'added' && allMedia.slice(0, 8).map((media) => (
-              <AnimeCard key={media.id} anime={media} compact />
-            ))}
-            {newTab === 'completed' && justCompleted.data?.media?.slice(0, 8).map((media) => (
+            {(newTab === 'new' ? newMedia : completedMedia).map((media) => (
               <AnimeCard key={media.id} anime={media} compact />
             ))}
           </div>
         </section>
 
-        {/* Top Anime */}
-        <section className="kuro-section">
-          <div className="kuro-section-head">
-            <div>
-              <div className="kuro-eyebrow">TOP ANIME</div>
-              <h2>Top Anime</h2>
-            </div>
-            {hasDayWeekMonth && (
-              <div className="kuro-tabs">
-                <button type="button">Day</button>
-                <button type="button">Week</button>
-                <button type="button">Month</button>
-              </div>
-            )}
-          </div>
-          <div className="kuro-card-grid">
-            {allMedia
-              .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
-              .slice(0, 10)
-              .map((media, index) => (
-                <article key={media.id} className="kuro-card kuro-card-ranked">
-                  <a href={'/anime/' + media.id} className="block">
+        {/* ===== TOP ANIME ===== */}
+        {topMedia.length > 0 && (
+          <section className="kuro-section" style={{ marginBottom: 28 }}>
+            <SectionHead eyebrow="TOP ANIME" title="Top Anime" />
+            <div className="kuro-card-grid kuro-rail">
+              {topMedia.map((media, index) => (
+                <article
+                  key={media.id}
+                  className="kuro-card kuro-card-ranked kuro-card-compact"
+                >
+                  <a href={`/anime/${media.id}`} className="block">
                     <div className="kuro-card-art">
-                      <img src={media.coverImage?.large || media.coverImage?.medium} alt={media.title.userPreferred} loading="lazy" />
+                      <img
+                        src={media.coverImage?.large || media.coverImage?.medium}
+                        alt={media.title.userPreferred}
+                        loading="lazy"
+                      />
                       <div className="kuro-card-scrim" />
                       <span className="kuro-card-rank">#{index + 1}</span>
                       <span className="kuro-card-badge">{media.format}</span>
-                      {media.averageScore ? <span className="kuro-card-score">★ {(media.averageScore / 10).toFixed(1)}</span> : null}
+                      {media.averageScore ? (
+                        <span className="kuro-card-score">
+                          ★ {(media.averageScore / 10).toFixed(1)}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="kuro-card-body">
                       <h3>{media.title.english || media.title.romaji || media.title.userPreferred}</h3>
-                      <p>{media.episodes ?? '—'} episodes · {media.status.replace(/_/g, ' ')}</p>
+                      <p>
+                        {media.episodes ?? '—'} episodes ·
+                        {media.status.replace(/_/g, ' ')}
+                      </p>
                     </div>
                   </a>
                 </article>
               ))}
-          </div>
-        </section>
-
-        {/* A-Z List */}
-        <section className="kuro-section">
-          <div className="kuro-section-head">
-            <div>
-              <div className="kuro-eyebrow">BROWSE</div>
-              <h2>A-Z List</h2>
             </div>
-          </div>
+          </section>
+        )}
+
+        {/* ===== A-Z LIST ===== */}
+        <section className="kuro-section" style={{ marginBottom: 28 }}>
+          <SectionHead eyebrow="BROWSE" title="A-Z List" />
           <div className="kuro-az-strip">
             {LETTERS.map((letter) => (
-              <a key={letter} href={'/search?q=' + letter} className="kuro-az-letter">
+              <a key={letter} href={`/search?q=${letter}`} className="kuro-az-letter">
                 {letter}
               </a>
             ))}
@@ -440,10 +518,10 @@ export default function HomePage() {
         </section>
 
         {/* Footer minimal */}
-        <footer className="kuro-footer">
+        <footer className="kuro-footer" style={{ marginTop: 20 }}>
           <p>Kuro Anime Streaming &copy; {new Date().getFullYear()}</p>
         </footer>
-      </div>
+      </PageContainer>
     </div>
   );
 }

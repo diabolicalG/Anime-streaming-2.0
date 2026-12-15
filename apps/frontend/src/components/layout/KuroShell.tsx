@@ -1,10 +1,9 @@
-import { ReactNode, FormEvent, useRef, useState, useEffect } from 'react';
+import { ReactNode, FormEvent, useState, useEffect } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Home,
   Compass,
   Sliders,
-  Menu as MenuIcon,
   Search as SearchIcon,
   X,
   UserCircle,
@@ -15,7 +14,9 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useTitleLanguage } from '../../hooks/useTitleLanguage';
 import { SearchAutocomplete } from './SearchAutocomplete';
 import { useIsCompact } from '../../hooks/useIsCompact';
+import { BottomNav } from '../ui/BottomNav';
 import type { TitleLanguage } from '../../store/useTitleLanguageStore';
+import { PageContainer } from '../ui/PageContainer';
 
 const LANGUAGE_LABEL: Record<TitleLanguage, string> = {
   en: 'EN',
@@ -29,20 +30,11 @@ const LANGUAGE_NAME: Record<TitleLanguage, string> = {
   romaji: 'Romaji',
 };
 
-// Desktop primary navigation — preserved exactly as committed on feat/watch-overhaul.
+// Desktop primary navigation.
 const desktopNavItems = [
   { to: '/anime', label: 'Home', icon: Home, end: true },
   { to: '/browse', label: 'Browse', icon: Compass },
   { to: '/watchlist', label: 'My List', icon: Sliders },
-];
-
-// Mobile bottom navigation. Schedule is hidden: no genuine schedule route
-// exists in the codebase (AniList provides per-title nextAiringEpisode, not a
-// daily schedule). Linking it to /seasonal would mislead users.
-const mobileNavItems = [
-  { to: '/', label: 'Home', icon: Home },
-  { to: '/seasonal', label: 'Seasonal', icon: Compass },
-  { to: '/browse', label: 'Filter', icon: Sliders },
 ];
 
 const menuQuickLinks = [
@@ -79,7 +71,6 @@ export function KuroShell({ children }: { children: ReactNode }) {
   const { titleLanguage, setTitleLanguage } = useTitleLanguage();
   const isCompact = useIsCompact();
   const [menuOpen, setMenuOpen] = useState(false);
-  const navRef = useRef<HTMLDivElement>(null);
 
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -196,29 +187,10 @@ export function KuroShell({ children }: { children: ReactNode }) {
           </>
         )}
       </header>
-      <main className="kuro-main">{children}</main>
-      <nav className={`kuro-mobile-nav ${menuOpen ? 'is-hidden' : ''}`} ref={navRef} aria-label="Mobile">
-        {mobileNavItems.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            onClick={closeMenu}
-            className={({ isActive }) => (isActive ? 'kuro-mobile-link is-active' : 'kuro-mobile-link')}
-          >
-            <Icon size={19} />
-            <span>{label}</span>
-          </NavLink>
-        ))}
-        <button
-          type="button"
-          className="kuro-mobile-link kuro-mobile-menu"
-          onClick={() => setMenuOpen(true)}
-          aria-label="Open menu"
-        >
-          <MenuIcon size={19} />
-          <span>Menu</span>
-        </button>
-      </nav>
+      <main className="kuro-main">
+        <PageContainer>{children}</PageContainer>
+      </main>
+      {isCompact && <BottomNav />}
       {menuOpen && (
         <div className="kuro-menu-sheet" onClick={closeMenu}>
           <div className="kuro-menu-sheet__backdrop" onClick={(e) => e.stopPropagation()} />
