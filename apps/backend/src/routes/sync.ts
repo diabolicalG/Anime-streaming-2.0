@@ -3,7 +3,10 @@ import { Prisma, PrismaClient, SyncJobStatus, SyncJobType } from '@prisma/client
 
 const prisma = new PrismaClient();
 
-const router = Router();
+// Read-only router: status/jobs queries (safe to expose for observability).
+const readRouter = Router();
+// Write router: trigger/retry mutations. Must be mounted behind auth.
+const writeRouter = Router();
 
 async function enqueueJob(
   type: SyncJobType,
@@ -46,7 +49,7 @@ async function enqueueJob(
   }
 }
 
-router.get('/status', async (_req, res) => {
+readRouter.get('/status', async (_req, res) => {
   try {
     const [pending, running, success, failure, partial] =
       await Promise.all([
@@ -85,7 +88,7 @@ router.get('/status', async (_req, res) => {
   }
 });
 
-router.post('/trigger/full/:provider', async (req, res) => {
+writeRouter.post('/trigger/full/:provider', async (req, res) => {
   try {
     const { provider } = req.params;
 
@@ -111,7 +114,7 @@ router.post('/trigger/full/:provider', async (req, res) => {
   }
 });
 
-router.post('/trigger/incremental/:provider', async (req, res) => {
+writeRouter.post('/trigger/incremental/:provider', async (req, res) => {
   try {
     const { provider } = req.params;
 
@@ -137,7 +140,7 @@ router.post('/trigger/incremental/:provider', async (req, res) => {
   }
 });
 
-router.post(
+writeRouter.post(
   '/trigger/backfill/:provider/:anilistId',
   async (req, res) => {
     try {
@@ -180,7 +183,7 @@ router.post(
   },
 );
 
-router.post(
+writeRouter.post(
   '/trigger/repair/:provider/:anilistId',
   async (req, res) => {
     try {
@@ -223,7 +226,7 @@ router.post(
   },
 );
 
-router.get('/jobs', async (req, res) => {
+readRouter.get('/jobs', async (req, res) => {
   try {
     const {
       status,
@@ -273,7 +276,7 @@ router.get('/jobs', async (req, res) => {
   }
 });
 
-router.get('/jobs/:id', async (req, res) => {
+readRouter.get('/jobs/:id', async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -301,4 +304,6 @@ router.get('/jobs/:id', async (req, res) => {
   }
 });
 
-export default router;
+export const syncReadRouter = readRouter;
+export const syncWriteRouter = writeRouter;
+export default writeRouter;

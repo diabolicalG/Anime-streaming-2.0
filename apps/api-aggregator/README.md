@@ -143,9 +143,13 @@ third-party embed pages or bypass CSP/referer protections.
 
 ## Provider onboarding
 
-On startup the platform auto-discovers known services (anime backend,
-shivra, kuhi, miruro, moviebox, anivexa, AniList) into the registry.
-To add your own provider at runtime (no restart):
+On startup the platform auto-discovers known services into the registry:
+local sidecars (anime backend, shivra, kuhi, miruro, moviebox, anivexa) and
+external APIs (AniList GraphQL, Consumet, Anikoto). Providers can also be
+declared purely by configuration via `AGGREGATOR_EXTRA_PROVIDERS_JSON`
+(a JSON list of `{id, name, protocol, baseUrl, authType, capabilities,
+priority, config}` objects) — no code change needed. To add a provider at
+runtime (no restart):
 
 ```bash
 TOKEN=...
@@ -215,12 +219,42 @@ testable with mocked `httpx` (see `tests/test_adapters.py`).
 ## Sync ownership
 
 The anime backend exclusively owns catalog sync (SyncScheduler/SyncWorker,
-Redis locks, `SyncJob` persistence). This platform runs **no** sync
-scheduler or worker and writes nothing to backend tables. It only offers
-read-only visibility at `GET /api/sync/status` and `GET /api/sync/jobs`:
-if the backend mounts `/api/sync/*`, the payload is proxied; otherwise the
-endpoint reports `available: false` (the running backend does not mount its
-sync router yet — graceful degradation by design).
+Redis locks, `SyncJob` persistence) and catalog discovery scanning. This
+platform runs **no** sync scheduler or worker and writes nothing to backend
+tables. It only offers read-only visibility, proxying the backend's mounted
+read surfaces (`GET /api/sync/status`, `GET /api/sync/jobs`,
+`GET /api/discovery/status`); trigger/retry mutations stay behind backend
+auth and are never proxied. If a backend build lacks these surfaces, the
+proxies report `available: false` instead of failing.
+
+## Ecosystem Coverage
+
+Discovery-based matrix (repository evidence, Stage 5). The aggregator is a
+**standalone, internal** service (expose-only port 8006, JWT-authenticated):
+no application currently consumes it, and none is forced to — existing
+request paths (frontend → Vite proxy → backend; backend → sidecar providers)
+are preserved untouched, so an aggregator outage cannot break the apps.
+
+| API / service | Class | Notes |
+|---|---|---|
+| Anime backend (`:3000`, REST) | Integrated & verified | Health `/api/health`; 200 live |
+| Shivra (`:8005`, REST) | Integrated, flaky upstream | Registered; sidecar intermittently unreachable — aggregates degrade gracefully |
+| Kuhi (`:8000`, REST) | Integrated & verified | Root probe; 200 live |
+| Miruro (`:8001`, REST pipe) | Integrated & verified | 200 live |
+| MovieBox (`:8002`, cookie session) | Integrated & verified | CookieSessionAdapter; 200 live |
+| Anivexa (`:4000`, REST) | Integrated & verified | 200 live |
+| AniList (GraphQL, external) | Integrated & verified | Live query verified |
+| Consumet (`api.consumet.org`, REST) | Integrated | Backend's discovery scans remain backend-owned |
+| Anikoto (`anikotoapi.site`, REST) | Integrated | Backend discovery adapters remain backend-owned |
+| WCOStream / AnimeOnsen scrapes | Delegated to Shivra | Upstream sources inside Shivra, not standalone APIs |
+| Backend SyncScheduler/SyncWorker | Delegated, read-only visibility (mounted) | Backend exposes GET status/jobs; trigger/retry mutations behind backend auth, never proxied |
+| Backend discovery scheduler | Delegated | Owns consumet/anivexa/anikoto scans (deliberately disabled); read-only status surfaces Redis health records |
+| Frontend SPA (`:5173`) | Excluded — consumer UI | Not an API provider; aggregator is backend-internal |
+| PostgreSQL / Redis | Excluded — infrastructure | Datastores the platform depends on directly, not providers |
+
+Stream classification is preserved end-to-end: only sources the upstream
+marks `verificationLevel === 'direct_media'` are player-eligible; embed-only
+sources pass through opaquely and are never promoted by the aggregator.
 
 ## Tests
 
@@ -230,5 +264,9 @@ python -m pytest -q
 ```
 
 Covers adapters, circuit breakers, aggregation merge/partial semantics,
-auth, and port-conflict detection. CI runs lint/tests/build for the platform
-alongside the backend/frontend suites.
+auth/RBAC, security (production config, secrets, CORS), database migrations
+and operational reliability (fresh install, recovery, Redis failure,
+concurrent operations, task lifecycle), and ecosystem coverage
+(discovery, onboarding, sync read-only boundary, media classification).
+CI runs lint/tests/build for the platform alongside the backend/frontend
+suites.

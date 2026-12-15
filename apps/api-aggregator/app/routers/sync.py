@@ -1,14 +1,14 @@
 """Read-only visibility into the anime backend's sync scheduler.
 
 The backend retains exclusive ownership of sync scheduling/execution
-(SyncScheduler/SyncWorker + SyncJob table). This router only *reads*
-backend HTTP endpoints; it never writes SyncJobs and runs no competing
-scheduler.
+(SyncScheduler/SyncWorker + SyncJob table) and of catalog discovery
+scanning. This router only *reads* backend HTTP endpoints; it never
+writes SyncJobs and runs no competing scheduler.
 
-NOTE: the running backend currently does not mount its sync router
-(`/api/sync/*` returns 404). In that case this endpoint reports
-``available: false`` honestly instead of failing — see plan risk table
-("Backend exposes sync job status via HTTP endpoint — Assumed").
+The backend mounts a read-only sync router (GET /api/sync/status|jobs;
+trigger/retry mutations sit behind backend auth and are not proxied here)
+and a read-only discovery status route. If either surface is absent
+(older backend builds), this router reports ``available: false`` honestly.
 """
 import os
 import logging
@@ -61,3 +61,13 @@ async def sync_status(role: str = Depends(require_auth)):
 @router.get("/api/sync/jobs")
 async def sync_jobs(limit: int = 20, role: str = Depends(require_auth)):
     return await _proxy("/api/sync/jobs", params={"limit": str(limit)})
+
+
+@router.get("/api/discovery/status")
+async def discovery_status(role: str = Depends(require_auth)):
+    """Read-only backend discovery visibility (health records from Redis).
+
+    The backend DiscoveryScheduler is deliberately disabled; this surfaces
+    whatever health state exists without ever triggering scans.
+    """
+    return await _proxy("/api/discovery/status")

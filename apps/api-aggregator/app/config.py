@@ -134,4 +134,9 @@ DISCOVERY_TARGETS = [
     {"id": "moviebox", "name": "MovieBox", "protocol": "rest", "base_url_env": "MOVIEBOX_API_URL", "default_url": "http://localhost:8002", "health_path": "/health", "capabilities": ["movie", "series"], "priority": 2},
     {"id": "anivexa", "name": "Anivexa", "protocol": "rest", "base_url_env": "ANIVEXA_BASE_URL", "default_url": "http://localhost:4000", "health_path": "/", "capabilities": ["stream"], "priority": 2},
     {"id": "anilist", "name": "AniList", "protocol": "graphql", "base_url_env": "ANILIST_API_URL", "default_url": "https://graphql.anilist.co", "health_path": None, "capabilities": ["metadata"], "priority": 1},
+    # External catalog APIs consumed by the backend (discovered Stage 5).
+    # Catalog scanning/sync stays backend-owned; the aggregator only covers
+    # these as queryable REST providers.
+    {"id": "consumet", "name": "Consumet", "protocol": "rest", "base_url_env": "CONSUMET_API_URL", "default_url": "https://api.consumet.org", "health_path": "/", "capabilities": ["metadata", "episodes"], "priority": 2},
+    {"id": "anikoto", "name": "Anikoto", "protocol": "rest", "base_url_env": "ANIKOTO_API_URL", "default_url": "https://anikotoapi.site", "health_path": "/", "capabilities": ["metadata"], "priority": 6},
 ]

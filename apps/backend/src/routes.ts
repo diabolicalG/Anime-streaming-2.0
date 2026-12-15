@@ -4,6 +4,8 @@ import { animeController } from './controllers/animeController';
 import { authMiddleware } from './middleware/auth';
 import userRoutes from './routes/user';
 import movieboxRoutes from './providers/moviebox/moviebox.routes';
+import discoveryRoutes from './routes/discovery';
+import { syncReadRouter, syncWriteRouter } from './routes/sync';
 
 const router = Router();
 
@@ -14,6 +16,14 @@ router.get('/health', (_req, res) => {
 
 // MovieBox provider (isolated, additive)
 router.use('/moviebox', movieboxRoutes);
+
+// Sync visibility: read-only status/jobs are public (operational metadata,
+// same posture as /health); trigger/retry mutations require authentication.
+router.use('/sync', syncReadRouter);
+router.use('/sync', authMiddleware, syncWriteRouter);
+
+// Discovery visibility (read-only; scheduler deliberately disabled)
+router.use('/discovery', discoveryRoutes);
 
 // Auth routes
 router.post('/auth/register', authController.register);
