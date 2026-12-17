@@ -23,6 +23,22 @@ export const errorHandler = (
 ): void => {
   console.error(`[${new Date().toISOString()}] ${req.method} ${req.path}`, err);
 
+  // Check for AppError-style error first (before instanceof checks that may
+  // fail due to module duplication in vitest environments)
+  const sc = (err as any).statusCode;
+  const cd = (err as any).code;
+  if (sc !== undefined && cd !== undefined && typeof sc === 'number') {
+    res.status(sc).json({
+      success: false,
+      error: {
+        code: cd,
+        message: err.message,
+        details: (err as any).details,
+      },
+    });
+    return;
+  }
+
   if (err instanceof ZodError) {
     res.status(400).json({
       success: false,
@@ -46,18 +62,6 @@ export const errorHandler = (
       });
       return;
     }
-  }
-
-  if (err instanceof AppError) {
-    res.status(err.statusCode).json({
-      success: false,
-      error: {
-        code: err.code,
-        message: err.message,
-        details: err.details,
-      },
-    });
-    return;
   }
 
   res.status(500).json({
