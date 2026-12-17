@@ -15,8 +15,9 @@ import {
   Plus,
   ChevronDown,
   X,
+  AlertTriangle,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, fetchAggregatorStatus, type AggregatorStatus } from '../services/api';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useAnimeDetail } from '../hooks/useAnime';
 import { useEpisodeNavigation } from '../hooks/useEpisodeNavigation';
@@ -82,6 +83,7 @@ export default function WatchPage() {
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const [episodesSheetOpen, setEpisodesSheetOpen] = useState(false);
   const [subDubOpen, setSubDubOpen] = useState(false);
+  const [aggStatus, setAggStatus] = useState<AggregatorStatus | null>(null);
 
   // Audio tracks from player store (populated from HLS manifest)
   const { audioTracks, audioTrack } = usePlayerStore(
@@ -169,6 +171,20 @@ export default function WatchPage() {
     gcTime: 20 * 1000,
     retry: 1,
   });
+
+  // Aggregator health — fetched once on mount, refreshed periodically.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await fetchAggregatorStatus();
+        if (!cancelled) setAggStatus(status);
+      } catch {
+        if (!cancelled) setAggStatus({ enabled: false, reachable: false, status: null, latencyMs: null, service: null, error: 'fetch failed' });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     setSources([]);
@@ -905,6 +921,24 @@ export default function WatchPage() {
                   >
                     <ServerIcon size={14} /> Server
                   </button>
+
+                  {aggStatus && (
+                    <button
+                      type="button"
+                      className="kuro-watch-action kuro-agg-action"
+                      aria-label={`Aggregator: ${aggStatus.reachable ? 'healthy' : 'degraded'}`}
+                      title={aggStatus.enabled ? `Aggregator ${aggStatus.reachable ? 'healthy' : 'unreachable'} · ${String(aggStatus.latencyMs ?? 0)}ms` : 'Aggregator disabled'}
+                    >
+                      {aggStatus.reachable ? (
+                        <CheckCircle2 size="13" strokeWidth={2} />
+                      ) : (
+                        <AlertTriangle size="13" strokeWidth={2} />
+                      )}
+                      <span className="kuro-agg-label">
+                        {aggStatus.reachable ? 'Agg OK' : aggStatus.enabled ? 'Agg Down' : 'Agg Off'}
+                      </span>
+                    </button>
+                  )}
 
                   <AudioModeToggle audioMode={audioMode} onSelect={setAudioModePersisted} />
 

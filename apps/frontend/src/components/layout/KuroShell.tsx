@@ -9,6 +9,8 @@ import {
   UserCircle,
   Settings,
   LogOut,
+  AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useTitleLanguage } from '../../hooks/useTitleLanguage';
@@ -17,6 +19,7 @@ import { useIsCompact } from '../../hooks/useIsCompact';
 import { BottomNav } from '../ui/BottomNav';
 import type { TitleLanguage } from '../../store/useTitleLanguageStore';
 import { PageContainer } from '../ui/PageContainer';
+import { fetchAggregatorStatus, type AggregatorStatus } from '../../services/api';
 
 const LANGUAGE_LABEL: Record<TitleLanguage, string> = {
   en: 'EN',
@@ -71,6 +74,25 @@ export function KuroShell({ children }: { children: ReactNode }) {
   const { titleLanguage, setTitleLanguage } = useTitleLanguage();
   const isCompact = useIsCompact();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [aggStatus, setAggStatus] = useState<AggregatorStatus | null>(null);
+  const [aggPoll, setAggPoll] = useState<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchAggStatus = async () => {
+    try {
+      const status = await fetchAggregatorStatus();
+      setAggStatus(status);
+    } catch {
+      setAggStatus({ enabled: false, reachable: false, status: null, latencyMs: null, service: null, error: 'fetch failed' });
+    }
+  };
+
+  useEffect(() => {
+    fetchAggStatus();
+    setAggPoll(setInterval(fetchAggStatus, 30000));
+    return () => {
+      if (aggPoll) clearInterval(aggPoll);
+    };
+  }, [aggPoll]);
 
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -89,6 +111,12 @@ export function KuroShell({ children }: { children: ReactNode }) {
       setMenuOpen(false);
     }
   };
+
+  const aggTitle = aggStatus
+    ? aggStatus.enabled
+      ? `Aggregator ${aggStatus.reachable ? 'healthy' : 'unreachable'} (${aggStatus.latencyMs ?? 0}ms)`
+      : 'Aggregator disabled'
+    : null;
 
   useEffect(() => {
     if (menuOpen) {
@@ -123,6 +151,22 @@ export function KuroShell({ children }: { children: ReactNode }) {
               />
             </form>
             <div className="kuro-user-actions">
+              {aggStatus && (
+                <button
+                  type="button"
+                  className="kuro-icon-button kuro-agg-status"
+                  aria-label={`Aggregator: ${aggStatus.reachable ? 'healthy' : 'degraded'}`}
+                  title={aggTitle ?? undefined}
+                >
+                  {aggStatus.reachable ? (
+                    <CheckCircle2 size="16" strokeWidth={2} />
+                  ) : aggStatus.enabled ? (
+                    <AlertTriangle size="16" strokeWidth={2} />
+                  ) : (
+                    <AlertTriangle size="16" strokeWidth={2} />
+                  )}
+                </button>
+              )}
               <NavLink to="/profile" className="kuro-icon-button" aria-label="Profile">
                 <UserCircle size={19} />
               </NavLink>
@@ -163,6 +207,20 @@ export function KuroShell({ children }: { children: ReactNode }) {
               >
                 {LANGUAGE_LABEL[titleLanguage]}
               </button>
+              {aggStatus && (
+                <button
+                  type="button"
+                  className="kuro-icon-button kuro-agg-status"
+                  aria-label={`Aggregator: ${aggStatus.reachable ? 'healthy' : 'degraded'}`}
+                  title={aggTitle ?? undefined}
+                >
+                  {aggStatus.reachable ? (
+                    <CheckCircle2 size="16" strokeWidth={2} />
+                  ) : (
+                    <AlertTriangle size="16" strokeWidth={2} />
+                  )}
+                </button>
+              )}
             </div>
             <div className="kuro-user-actions">
               <NavLink to="/profile" className="kuro-icon-button" aria-label="Profile">

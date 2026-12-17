@@ -221,3 +221,27 @@ export async function fetchPopular(window: PopularityWindow = 'all', page = 1, p
   });
   return res.data.data;
 }
+
+/* ------------------------------------------------------------------ */
+/* API Aggregator                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface AggregatorStatus {
+  enabled: boolean;
+  reachable: boolean;
+  status: number | null;
+  latencyMs: number | null;
+  service: string | null;
+  error: string | null;
+}
+
+export interface AggregatorStatusResponse {
+  success: true;
+  data: AggregatorStatus;
+}
+
+/** Fetch aggregator health/status via the backend proxy (auth-gated). */
+export async function fetchAggregatorStatus(): Promise<AggregatorStatus> {
+  const res = await api.get<AggregatorStatusResponse>('/api/aggregator/status');
+  return res.data.data;
+}

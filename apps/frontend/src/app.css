@@ -2602,7 +2602,16 @@
   .kuro-comment-form-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
   .kuro-comment-form-submit { min-height: 34px; padding: 0 14px; }
   .kuro-comments-login-prompt { font-size: 13px; }
-  .kuro-spin { display: inline-block; animation: kuro-spin 1s linear infinite; }
+  .kuro-agg-status { position: relative; }
+.kuro-agg-status svg { filter: drop-shadow(0 0 1px rgba(0,0,0,.4)); }
+.kuro-agg-status svg[stroke] { stroke-width: 2; }
+.kuro-agg-status .CheckCircle2 { color: #22c55e; }
+.kuro-agg-status .AlertTriangle { color: #eab308; }
+
+.kuro-agg-action { display: inline-flex; align-items: center; gap: 4px; }
+.kuro-agg-label { font-size: 10px; font-weight: 600; }
+.kuro-agg-action .CheckCircle2 { color: #22c55e; }
+.kuro-agg-action .AlertTriangle { color: #eab308; }
 
   @media (max-width: 820px) {
     .kuro-comments-section { margin-top: 20px; padding-top: 16px; }
