@@ -33,6 +33,10 @@ const schema = z.object({
   // Optional API aggregator (internal service). Unset = disabled; the backend
   // never depends on it (status route reports enabled:false).
   AGGREGATOR_URL: z.string().url().optional(),
+  // Service-account credentials for backend-to-aggregator internal calls.
+  // Required when AGGREGATOR_URL is set and execution integration is used.
+  AGGREGATOR_SERVICE_USERNAME: z.string().min(1).optional(),
+  AGGREGATOR_SERVICE_PASSWORD: z.string().min(1).optional(),
   MOVIEBOX_DETAIL_TIMEOUT_MS: z.coerce.number().default(30000),
   MOVIEBOX_CATALOGUE_TIMEOUT_MS: z.coerce.number().default(15000),
   MOVIEBOX_RETRY_MAX_ATTEMPTS: z.coerce.number().default(3),

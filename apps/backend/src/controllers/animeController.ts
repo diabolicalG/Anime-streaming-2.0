@@ -6,6 +6,7 @@ import { mappingService } from '../services/mapping';
 import { anilistService } from '../services/anilist';
 import { encodeToken, encodeProxyHeaders } from '../stream/proxy';
 import { ProviderName, StreamSource, filterSourcesForAudio, availableAudioOf, AudioKind } from '../services/streaming/Provider';
+import { aggregatorService } from '../routes/aggregator';
 
 export { filterSourcesForAudio };
 import { PrismaClient } from '@prisma/client';
@@ -353,6 +354,41 @@ export const animeController = {
     console.log(
       `[animeController] resolved ${anilistId}/${epNum} → ${resolved.providerName}:${resolved.providerId}`
     );
+
+    // Aggregator-first execution: attempt cross-provider aggregation through
+    // the internal API aggregator before falling back to direct provider
+    // execution. Aggregator failure never blocks playback — the existing
+    // provider chain remains the authoritative fallback.
+    if (aggregatorService) {
+      const streamingProviders: string[] = [];
+      for (const name of ['anivexa', 'miruro', 'kuhi', 'consumet', 'shivra'] as const) {
+        const p = providerRegistry.getProvider(name);
+        if (p) streamingProviders.push(name);
+      }
+      if (streamingProviders.length > 0) {
+        try {
+          const aggResult = await aggregatorService.resolveEpisodeSources(
+            anilistId,
+            epNum,
+            audio,
+            streamingProviders,
+          );
+          if (aggResult.sources.length > 0) {
+            const filtered = filterSourcesForAudio(aggResult.sources, audio);
+            if (filtered.length > 0) {
+              return res.json({ success: true, data: withProxyUrls(filtered) });
+            }
+          }
+          // Aggregator returned no usable sources; fall through to direct providers.
+          console.log(
+            `[animeController] aggregator returned no usable sources for ${anilistId}/${epNum} (degraded=${aggResult.degraded}); falling back to direct providers`,
+          );
+        } catch (err) {
+          console.warn(`[animeController] aggregator execution failed for ${anilistId}/${epNum}:`, err);
+          // Fall through to direct provider chain.
+        }
+      }
+    }
 
     const seenRaw: StreamSource[] = [];
     const extraAvailable: AudioKind[] = [];
