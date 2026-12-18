@@ -57,12 +57,19 @@ class SecretCreate(BaseModel):
 
 class AggregationRequest(BaseModel):
     providerIds: list[str] | None = None
-    strategy: str = Field(default="priority", pattern="^(union|priority|first-success|priority-merge)$")
+    strategy: str = Field(default="priority", pattern="^(union|priority|first-success|priority-merge|concurrent|failover)$")
     timeoutMs: int | None = None
     allowPartial: bool = True
     failover: bool = False
     path: str | None = None
     params: dict[str, Any] = {}
+    method: str = Field(default="GET", pattern="^(GET|POST|PUT|DELETE|PATCH)$")
+    headers: dict[str, str] = {}
+    body: Any = None
+    requiredCapabilities: list[str] = []
+    acceptableStatuses: list[int] | None = None
+    maxProviders: int | None = None
+    maxConcurrentProviders: int | None = None
 
 
 class SourceInfo(BaseModel):

@@ -9,6 +9,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.aggregator import AggregationEngine
 from app.cache import Cache
 from app.config import (
+    AGGREGATOR_MAX_CONCURRENT_PROVIDERS,
+    AGGREGATOR_MAX_PROVIDERS,
+    AGGREGATOR_PER_PROVIDER_CONCURRENCY,
     CACHE_DEFAULT_TTL_SECONDS,
     CORS_ALLOW_ORIGINS,
     HEALTH_CHECK_INTERVAL_SECONDS,
@@ -94,7 +97,14 @@ async def lifespan(app: FastAPI):
             "degrade (fail-open / in-memory). Check REDIS_URL. Error: %s",
             REDIS_URL.rsplit('@', 1)[-1], type(e).__name__,
         )
-    engine = AggregationEngine(registry, cache=cache, rate_limiter=rl)
+    engine = AggregationEngine(
+        registry,
+        cache=cache,
+        rate_limiter=rl,
+        max_providers=AGGREGATOR_MAX_PROVIDERS,
+        max_concurrent_providers=AGGREGATOR_MAX_CONCURRENT_PROVIDERS,
+        per_provider_concurrency=AGGREGATOR_PER_PROVIDER_CONCURRENCY,
+    )
     set_engine(engine)
     await _start_health_task_once()
     logger.info("Platform started on port %s", PORT)

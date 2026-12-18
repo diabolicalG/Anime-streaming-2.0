@@ -156,6 +156,7 @@ class BaseAdapter(ABC):
         params: dict[str, Any] | None = None,
         method: str = "GET",
         headers: dict[str, str] | None = None,
+        body: Any | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -180,10 +181,11 @@ class RestAdapter(BaseAdapter):
         params: dict[str, Any] | None = None,
         method: str = "GET",
         headers: dict[str, str] | None = None,
+        body: Any | None = None,
     ) -> dict[str, Any]:
         url = (self.base_url or "").rstrip("/") + (path or "")
         h = {**(headers or {}), **self.get_auth_headers()}
-        resp = await self._request(method, url, params=params, headers=h)
+        resp = await self._request(method, url, params=params, headers=h, json_body=body)
         if resp["error"] is not None:
             return {"status": resp["status"], "data": None, "headers": resp["headers"], "error": resp["error"]}
         return {
@@ -206,11 +208,12 @@ class GraphQLAdapter(BaseAdapter):
         params: dict[str, Any] | None = None,
         method: str = "POST",
         headers: dict[str, str] | None = None,
+        body: Any | None = None,
     ) -> dict[str, Any]:
         url = self.base_url
         query = (params or {}).get("query") or self.config.get("default_query")
         variables = (params or {}).get("variables", {})
-        payload = {"query": query, "variables": variables}
+        payload = body if body is not None else {"query": query, "variables": variables}
         h = {"Content-Type": "application/json", **(headers or {}), **self.get_auth_headers()}
         resp = await self._request("POST", url, json_body=payload, headers=h)
         if resp["error"] is not None:
@@ -237,10 +240,11 @@ class HtmlScrapeAdapter(BaseAdapter):
         params: dict[str, Any] | None = None,
         method: str = "GET",
         headers: dict[str, str] | None = None,
+        body: Any | None = None,
     ) -> dict[str, Any]:
         url = (self.base_url or "").rstrip("/") + (path or "")
         h = {**(headers or {}), **self.get_auth_headers()}
-        resp = await self._request("GET", url, params=params, headers=h)
+        resp = await self._request(method, url, params=params, headers=h, json_body=body)
         if resp["error"] is not None:
             return {"status": resp["status"], "data": None, "headers": resp["headers"], "error": resp["error"]}
         return {"status": resp["status"], "data": resp["body"], "headers": resp["headers"], "error": None}
@@ -311,12 +315,13 @@ class CookieSessionAdapter(RestAdapter):
         params: dict[str, Any] | None = None,
         method: str = "GET",
         headers: dict[str, str] | None = None,
+        body: Any | None = None,
     ) -> dict[str, Any]:
         url = (self.base_url or "").rstrip("/") + (path or "")
         client = await self._get_client()
         await self._sign_in(client)
         h = {**(headers or {}), **self.get_auth_headers()}
-        resp = await self._request(method, url, params=params, headers=h)
+        resp = await self._request(method, url, params=params, headers=h, json_body=body)
         if resp["error"] is not None:
             return {"status": resp["status"], "data": None, "headers": resp["headers"], "error": resp["error"]}
         # Reauthenticate once on 401 (expired session) and retry the request.
