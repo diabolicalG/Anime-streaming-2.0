@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 from datetime import UTC
 from typing import Any
@@ -416,19 +417,40 @@ class AggregationEngine:
         cb = self.registry.circuit_breakers.get(pid)
         start = time.monotonic()
 
+        # Initialize for the no-cache case to avoid NameError.
+        is_leader = True
+        ck = None
+        config_identity = None
+
         if cb is not None and not cb.allow_request():
             return ProviderResult(pid, 0, None, f"circuit open: {pid}", 0.0)
 
-        if self.rate_limiter is not None:
-            if not await self.rate_limiter.allow(pid, 60):
-                return ProviderResult(pid, 0, None, f"rate limited: {pid}", 0.0)
-
+        # --- Stage 3: cache eligibility is evaluated BEFORE consuming
+        # rate-limit capacity. A valid cache hit never hits the limiter. ---
         if self.cache is not None:
-            ck = self.cache.key(pid, path, params)
+            config_identity = {
+                "base_url": record.get("base_url") or record.get("baseUrl"),
+                "protocol": record.get("protocol"),
+                "config_version": record.get("config", {}).get("version", ""),
+            }
+            ck = self.cache.key(pid, path, params, config_identity)
+            # Dedup: check if an identical request is already in flight.
+            inflight = await self.cache.get_inflight(ck)
+            if inflight is not None:
+                CACHE_HITS.inc()
+                return ProviderResult(pid, 200, inflight, None, 0.0, cached=True)
+            is_leader = await self.cache.register_inflight(ck)
             cached = await self.cache.get(ck)
             if cached is not None:
                 CACHE_HITS.inc()
+                await self.cache.complete_inflight(ck, cached)
                 return ProviderResult(pid, 200, cached, None, 0.0, cached=True)
+
+        if self.rate_limiter is not None:
+            if not await self.rate_limiter.allow(pid, 60):
+                if self.cache is not None and is_leader:
+                    await self.cache.complete_inflight(ck, None)
+                return ProviderResult(pid, 0, None, f"rate limited: {pid}", 0.0)
 
         secrets: dict[str, str] = {}
         get_secrets = getattr(self.registry, "get_secrets", None)
@@ -474,7 +496,7 @@ class AggregationEngine:
                 if ok:
                     cb.record_success()
                 else:
-                    cb.record_failure()
+                    cb.record_failure(status=status)
             await self.registry.update_health(
                 pid,
                 "healthy" if ok else "unhealthy",
@@ -483,30 +505,39 @@ class AggregationEngine:
             )
             PROVIDER_REQUESTS.labels(provider=pid, status="success" if ok else "error").inc()
             PROVIDER_LATENCY.labels(provider=pid).observe(latency)
-            if self.cache is not None and ok:
-                ck = self.cache.key(pid, path, params)
+            if self.cache is not None and ok and is_leader:
+                ck_set = self.cache.key(pid, path, params, config_identity)
                 payload = normalized if not isinstance(normalized, (str, bytes)) else {"value": normalized}
-                await self.cache.set(ck, payload)
+                await self.cache.set(ck_set, payload)
+                await self.cache.complete_inflight(ck_set, payload)
+            elif self.cache is not None and is_leader:
+                await self.cache.complete_inflight(ck, None)
             return ProviderResult(pid, status, normalized, None if ok else f"HTTP {status}", latency)
         except asyncio.CancelledError:
+            if self.cache is not None and is_leader:
+                await self.cache.complete_inflight(ck, None)
             raise
         except TimeoutError:
             latency = (time.monotonic() - start) * 1000.0
             if cb is not None:
-                cb.record_failure()
+                cb.record_failure(status=None)
             await self.registry.update_health(
                 pid, "unhealthy", latency_ms=latency, error=f"timeout after {timeout_ms}ms"
             )
             PROVIDER_REQUESTS.labels(provider=pid, status="error").inc()
+            if self.cache is not None and is_leader:
+                await self.cache.complete_inflight(ck, None)
             return ProviderResult(pid, 0, None, f"timeout after {timeout_ms}ms", latency)
         except Exception as e:  # noqa: BLE001
             latency = (time.monotonic() - start) * 1000.0
             if cb is not None:
-                cb.record_failure()
+                cb.record_failure(status=status if "status" in locals() else None)
             await self.registry.update_health(
                 pid, "unhealthy", latency_ms=latency, error=redact(str(e))
             )
             PROVIDER_REQUESTS.labels(provider=pid, status="error").inc()
+            if self.cache is not None and is_leader:
+                await self.cache.complete_inflight(ck, None)
             return ProviderResult(pid, 0, None, redact(str(e)), latency)
 
     async def close_adapters(self):
@@ -518,6 +549,15 @@ class AggregationEngine:
                 pass
         self._active_adapters.clear()
         self._adapter_cache.clear()
+
+    async def invalidate_provider_cache(self, pid: str):
+        """Invalidate all cached entries for a provider.
+
+        Called when provider configuration changes so stale results are not
+        served under the new configuration identity.
+        """
+        if self.cache is not None:
+            await self.cache.invalidate_provider(pid)
 
     # ---------------------------------------------------------------- merge
 

@@ -458,7 +458,7 @@ async def test_html_scrape_adapter_returns_text():
 @pytest.mark.asyncio
 async def test_engine_classifies_adapter_errors_and_redacts():
     class BoomAdapter(RestAdapter):
-        async def fetch(self, path=None, params=None, method="GET", headers=None):
+        async def fetch(self, path=None, params=None, method="GET", headers=None, body=None):
             raise httpx.ConnectError("failed to connect to http://user:secret@internal.leak:443")
 
     def fake_get_adapter(provider, timeout_ms=5000):
@@ -479,13 +479,13 @@ async def test_engine_with_successful_adapter_returns_data():
     from app.aggregator import ProviderResult
 
     class OkAdapter(RestAdapter):
-        async def fetch(self, path=None, params=None, method="GET", headers=None):
+        async def fetch(self, path=None, params=None, method="GET", headers=None, body=None):
             return {"status": 200, "data": {"v": 1}, "headers": {}, "error": None}
 
         def normalize(self, raw):
             return raw
 
-    async def _ok(record, path, params, timeout_ms):
+    async def _ok(record, path, params, method, headers, body, timeout_ms):
         adapter = OkAdapter(record)
         resp = await adapter.fetch("/x")
         return ProviderResult(record["id"], resp["status"], resp["data"], None, 0.0)

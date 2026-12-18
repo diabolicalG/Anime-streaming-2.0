@@ -13,16 +13,22 @@ from app.config import (
     AGGREGATOR_MAX_PROVIDERS,
     AGGREGATOR_PER_PROVIDER_CONCURRENCY,
     CACHE_DEFAULT_TTL_SECONDS,
+    CACHE_ENABLED,
     CORS_ALLOW_ORIGINS,
+    DISCOVERY_INTERVAL_SECONDS,
     HEALTH_CHECK_INTERVAL_SECONDS,
     PORT,
+    RATE_LIMIT_CLIENT_RPM,
+    RATE_LIMIT_DEFAULT_RPM,
+    RATE_LIMIT_ENDPOINT_RPM,
+    RATE_LIMIT_PROVIDER_RPM,
     REDIS_URL,
     validate_config,
 )
 from app.db import init_db
 from app.discovery import discover
 from app.logging_config import setup_logging
-from app.orchestration import health_loop
+from app.orchestration import health_loop, discovery_loop
 from app.rate_limiter import RateLimiter
 from app.registry import Registry
 from app.routers import aggregate, auth, health, providers, sync
@@ -52,6 +58,7 @@ check_port(PORT)
 
 registry = Registry()
 _health_task = None
+_discovery_task = None
 
 
 async def _start_health_task_once():
@@ -79,13 +86,43 @@ async def _stop_health_task():
     _health_task = None
 
 
+async def _start_discovery_task_once():
+    """Start the background discovery loop exactly once per process."""
+    global _discovery_task
+    if _discovery_task is not None and not _discovery_task.done():
+        return _discovery_task
+    stop_event = asyncio.Event()
+    _discovery_task = asyncio.create_task(
+        discovery_loop(registry, DISCOVERY_INTERVAL_SECONDS, stop_event=stop_event)
+    )
+    return _discovery_task, stop_event
+
+
+async def _stop_discovery_task():
+    global _discovery_task
+    if _discovery_task is None:
+        return
+    _discovery_task.cancel()
+    try:
+        await asyncio.wait_for(asyncio.shield(_discovery_task), timeout=5)
+    except (TimeoutError, asyncio.CancelledError):
+        pass
+    _discovery_task = None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
     await discover(registry)
     set_registry(registry)
-    cache = Cache(REDIS_URL, default_ttl=CACHE_DEFAULT_TTL_SECONDS)
-    rl = RateLimiter(REDIS_URL)
+    cache = Cache(REDIS_URL, default_ttl=CACHE_DEFAULT_TTL_SECONDS, enabled=CACHE_ENABLED)
+    rl = RateLimiter(
+        REDIS_URL,
+        default_rpm=RATE_LIMIT_DEFAULT_RPM,
+        provider_rpm=RATE_LIMIT_PROVIDER_RPM,
+        endpoint_rpm=RATE_LIMIT_ENDPOINT_RPM,
+        client_rpm=RATE_LIMIT_CLIENT_RPM,
+    )
     # Startup dependency probe: Redis is deliberately non-fatal (cache /
     # rate-limit degrade), but surface it loudly with remediation.
     try:
@@ -107,9 +144,11 @@ async def lifespan(app: FastAPI):
     )
     set_engine(engine)
     await _start_health_task_once()
+    await _start_discovery_task_once()
     logger.info("Platform started on port %s", PORT)
     yield
     await _stop_health_task()
+    await _stop_discovery_task()
     eng = get_engine()
     if eng is not None:
         await eng.close_adapters()

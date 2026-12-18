@@ -1,4 +1,5 @@
 import logging
+import json
 import os
 import secrets as _secrets
 from pathlib import Path
@@ -62,7 +63,12 @@ DEFAULT_PROVIDER_TIMEOUT_MS = int(env("DEFAULT_PROVIDER_TIMEOUT_MS", "5000"))
 CIRCUIT_FAILURE_THRESHOLD = int(env("CIRCUIT_FAILURE_THRESHOLD", "5"))
 CIRCUIT_COOLDOWN_SECONDS = int(env("CIRCUIT_COOLDOWN_SECONDS", "30"))
 RATE_LIMIT_DEFAULT_RPM = int(env("RATE_LIMIT_DEFAULT_RPM", "60"))
+RATE_LIMIT_PROVIDER_RPM = json.loads(env("RATE_LIMIT_PROVIDER_RPM", "{}"))
+RATE_LIMIT_ENDPOINT_RPM = json.loads(env("RATE_LIMIT_ENDPOINT_RPM", "{}"))
+RATE_LIMIT_CLIENT_RPM = int(env("RATE_LIMIT_CLIENT_RPM", "1000"))
 CACHE_DEFAULT_TTL_SECONDS = int(env("CACHE_DEFAULT_TTL_SECONDS", "60"))
+CACHE_ENABLED = env("CACHE_ENABLED", "true").lower() == "true"
+CACHE_DEDUP_CONCURRENT = env("CACHE_DEDUP_CONCURRENT", "true").lower() == "true"
 LOG_LEVEL = env("LOG_LEVEL", "INFO")
 
 # Aggregation execution limits
