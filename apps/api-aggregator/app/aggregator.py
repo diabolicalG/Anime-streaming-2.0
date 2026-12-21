@@ -18,6 +18,7 @@ from .config import (
 from .metrics import AGG_REQUESTS, CACHE_HITS, PROVIDER_LATENCY, PROVIDER_REQUESTS
 from .registry import Registry
 from .security import redact
+from .ssrf import validate_url
 
 VALID_STRATEGIES = ("priority", "union", "first-success", "priority-merge", "concurrent", "failover")
 
@@ -484,6 +485,21 @@ class AggregationEngine:
             self._active_adapters.add(adapter)
 
         try:
+            # SSRF: validate the full outbound URL before connecting.
+            base_url = (adapter_record.get("base_url") or adapter_record.get("baseUrl") or "").rstrip("/")
+            full_url = base_url + (path or "/")
+            try:
+                validate_url(full_url, trusted_internal=True)
+            except ValueError as ve:
+                latency = (time.monotonic() - start) * 1000.0
+                if cb is not None:
+                    cb.record_failure(status=None)
+                await self.registry.update_health(
+                    pid, "unhealthy", latency_ms=latency, error=f"SSRF-blocked: {ve}"
+                )
+                PROVIDER_REQUESTS.labels(provider=pid, status="error").inc()
+                return ProviderResult(pid, 0, None, f"SSRF-blocked: {ve}", latency)
+
             raw = await asyncio.wait_for(
                 adapter.fetch(path, params=params, method=method, headers=headers, body=body),
                 timeout=timeout_ms / 1000.0,

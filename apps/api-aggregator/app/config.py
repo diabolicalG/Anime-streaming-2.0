@@ -48,6 +48,7 @@ SECRET_KEY = env("AGGREGATOR_SECRET_KEY") or (None if IS_PRODUCTION else _epheme
 JWT_SECRET = env("JWT_SECRET") or (None if IS_PRODUCTION else _ephemeral_secret("JWT_SECRET"))
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_EXPIRY_MINUTES = int(env("JWT_ACCESS_EXPIRY_MINUTES", "15"))
+REFRESH_TOKEN_DAYS = int(env("REFRESH_TOKEN_DAYS", "7"))
 AGGREGATOR_SCHEMA = env("AGGREGATOR_SCHEMA", "api_aggregator")
 DB_ROLE = env("AGGREGATOR_DB_ROLE", "api_aggregator_role")
 # Password for the restricted runtime role. No default — set via env/.env.
@@ -69,6 +70,9 @@ RATE_LIMIT_CLIENT_RPM = int(env("RATE_LIMIT_CLIENT_RPM", "1000"))
 CACHE_DEFAULT_TTL_SECONDS = int(env("CACHE_DEFAULT_TTL_SECONDS", "60"))
 CACHE_ENABLED = env("CACHE_ENABLED", "true").lower() == "true"
 CACHE_DEDUP_CONCURRENT = env("CACHE_DEDUP_CONCURRENT", "true").lower() == "true"
+# Trusted internal-service allowlist for SSRF exemption (Compose service DNS
+# names or IPs that legitimately need internal access).
+TRUSTED_INTERNAL_HOSTS = {h.strip().lower() for h in env("TRUSTED_INTERNAL_HOSTS", "").split(",") if h.strip()}
 LOG_LEVEL = env("LOG_LEVEL", "INFO")
 
 # Aggregation execution limits

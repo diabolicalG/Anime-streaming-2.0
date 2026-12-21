@@ -1,14 +1,26 @@
 import logging
 import time
+import uuid
 from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 
 import redis.asyncio as redis_async
 from fastapi import APIRouter, HTTPException, Request
 
-from ..auth import authenticate, decode_token, get_users, issue_tokens
-from ..config import REDIS_URL
+from ..auth import (
+    authenticate,
+    create_session,
+    get_session,
+    get_users,
+    issue_tokens,
+    is_session_valid,
+    revoke_family,
+    revoke_session,
+    rotate_session,
+)
+from ..config import REDIS_URL, REFRESH_TOKEN_DAYS
 from ..schemas import LoginRequest, RefreshRequest
-from ..security import create_access_token
+from ..security import create_access_token, create_refresh_token, decode_refresh_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -86,7 +98,14 @@ async def login(body: LoginRequest, request: Request):
         await _record_failure(key)
         raise HTTPException(status_code=401, detail="Invalid credentials")
     await _clear_failures(key)
-    access, refresh = issue_tokens(body.username)
+
+    # Create a new refresh-token family on each interactive login.
+    refresh_jti = str(uuid.uuid4())
+    family_id = refresh_jti
+    expires_at = datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_DAYS)
+    access = create_access_token(body.username, u["role"])
+    refresh = create_refresh_token(body.username, family_id=family_id)
+    await create_session(body.username, refresh_jti, family_id, expires_at)
     return {"accessToken": access, "refreshToken": refresh, "tokenType": "bearer"}
 
 
@@ -94,15 +113,56 @@ async def login(body: LoginRequest, request: Request):
 async def refresh(body: RefreshRequest):
     # Token in the request BODY (never the query string, which ends up in logs).
     try:
-        payload = decode_token(body.refreshToken)
-        if payload.get("type") != "refresh":
-            raise ValueError("not refresh")
+        payload = decode_refresh_token(body.refreshToken)
         username = payload.get("sub")
+        jti = payload.get("jti")
+        family_id = payload.get("family")
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid refresh token") from None
+
+    if not username or not jti or not family_id:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+
     users = get_users()
     if username not in users:
         raise HTTPException(status_code=401, detail="Unknown user")
     u = users[username]
+
+    # Server-side session validation: the refresh token must correspond to a
+    # valid (non-revoked, non-expired) session row.
+    if not await is_session_valid(jti):
+        # Reuse detection: if the token was already rotated (replaced_by set)
+        # or is otherwise invalid, revoke the entire family to neutralize
+        # replay of any token from this family.
+        session = await get_session(jti)
+        if session is not None and session.replaced_by is not None:
+            # Token reuse detected: revoke the whole family.
+            await revoke_family(family_id)
+        raise HTTPException(status_code=401, detail="Refresh token revoked or expired")
+
+    # Rotate: mark the current session as replaced and issue a new one.
+    new_jti = str(uuid.uuid4())
+    new_expires_at = datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_DAYS)
+    await rotate_session(jti, new_jti, family_id, new_expires_at, username)
     access = create_access_token(username, u["role"])
-    return {"accessToken": access, "tokenType": "bearer"}
+    refresh = create_refresh_token(username, family_id=family_id)
+    return {"accessToken": access, "refreshToken": refresh, "tokenType": "bearer"}
+
+
+@router.post("/logout")
+async def logout(body: RefreshRequest, request: Request):
+    """Revoke the refresh-token session, invalidating it and its family chain."""
+    try:
+        payload = decode_refresh_token(body.refreshToken)
+        jti = payload.get("jti")
+        family_id = payload.get("family")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid refresh token") from None
+
+    if jti:
+        await revoke_session(jti)
+    if family_id:
+        # Revoke any remaining active tokens in the family (logout ends all
+        # rotated descendants too).
+        await revoke_family(family_id)
+    return {"success": True}

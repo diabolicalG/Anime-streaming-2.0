@@ -82,3 +82,30 @@ class AuditLog(Base):
     actor = Column(String(64))
     detail = Column(JSON, default=dict)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Session(Base):
+    """Server-side refresh-token session tracking.
+
+    One row per active refresh token. The jti (JWT ID) is the primary key.
+    A "family" is the chain of rotated tokens: replaced_by links a revoked
+    token to its successor, enabling reuse-detection and family-wide
+    revocation on logout.
+    """
+    __tablename__ = "sessions"
+    __table_args__ = (
+        Index("ix_sessions_username", "username"),
+        Index("ix_sessions_revoked", "revoked_at"),
+        {"schema": AGGREGATOR_SCHEMA},
+    )
+
+    jti = Column(String(64), primary_key=True)
+    username = Column(String(64), nullable=False)
+    family_id = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    replaced_by = Column(String(64), nullable=True)  # jti of the token that rotated this one
+    # jti of the token this one replaced (None for the original login token)
+    replaced_from = Column(String(64), nullable=True)
+

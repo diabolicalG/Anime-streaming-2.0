@@ -81,10 +81,25 @@ async def get_provider(pid: str, role: str = Depends(require_auth)):
     return rec
 
 
+_SENSITIVE_PROVIDER_FIELDS = {"baseUrl", "config", "authType"}
+
+
 @router.put("/{pid}")
-async def update_provider(pid: str, body: ProviderUpdate, role: str = Depends(require_operator)):
+async def update_provider(
+    pid: str,
+    body: ProviderUpdate,
+    role: str = Depends(require_operator),
+):
     reg = get_registry()
     data = {k: v for k, v in body.model_dump(by_alias=True).items() if v is not None}
+    # Sensitive configuration changes (URL, auth type, arbitrary config) are
+    # restricted to admins; operators may only adjust non-sensitive fields.
+    sensitive = set(data.keys()) & _SENSITIVE_PROVIDER_FIELDS
+    if sensitive and role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Admin required to modify sensitive fields: {', '.join(sorted(sensitive))}",
+        )
     rec = await reg.update_provider(pid, data, actor=_actor(role))
     if not rec:
         raise HTTPException(status_code=404, detail="Not found")
@@ -112,6 +127,22 @@ async def get_secret(pid: str, key_name: str, role: str = Depends(require_admin)
     reg = get_registry()
     val = await reg.get_secret(pid, key_name)
     return SecretResponse(keyName=key_name, hasValue=val is not None)
+
+
+@router.post("/secret/rotate")
+async def rotate_secret_key(body: dict, role: str = Depends(require_admin)):
+    """Rotate the Fernet secret-key used to encrypt provider secrets.
+
+    Body: { "newSecretKey": "<strong new key>" }
+    Re-encrypts all existing secrets under the new key. The old key must be
+    retained for rollback until rotation is verified.
+    """
+    new_key = body.get("newSecretKey")
+    if not new_key or len(new_key) < 32:
+        raise HTTPException(status_code=400, detail="newSecretKey must be at least 32 characters")
+    reg = get_registry()
+    result = await reg.rotate_secret_key(new_key, actor=_actor(role))
+    return {"success": True, "reencrypted": result["reencrypted"]}
 
 
 # ---------------------------------------------------------------- endpoints

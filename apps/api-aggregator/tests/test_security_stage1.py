@@ -196,9 +196,80 @@ def test_refresh_token_cannot_be_used_as_access(client):
 
 
 def test_refresh_via_body_issues_access_token(client):
+    import app.db as dbmod
+    from unittest.mock import patch
+    from datetime import UTC, timedelta
+    import uuid, asyncio, jwt
+    from app.config import JWT_SECRET, JWT_ALGORITHM
+
     _, refresh = _token("operator")
-    r = client.post("/api/auth/refresh", json={"refreshToken": refresh})
-    assert r.status_code == 200 and r.json()["accessToken"]
+    payload = jwt.decode(refresh, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    jti = payload["jti"]
+    family = payload["family"]
+
+    session_rows = {}
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        async def execute(self, stmt):
+            from sqlalchemy.sql import Select
+            if isinstance(stmt, Select):
+                try:
+                    compiled = stmt.compile()
+                    params = compiled.params
+                except Exception:
+                    params = {}
+                for key, val in params.items():
+                    if "jti" in key.lower() and isinstance(val, str):
+                        row = session_rows.get(val)
+                        return _FakeResult([row] if row else [])
+                for key, val in params.items():
+                    if "family" in key.lower() and isinstance(val, str):
+                        rows = [s for s in session_rows.values() if s.family_id == val]
+                        return _FakeResult(rows)
+            return _FakeResult([])
+        async def scalar(self, stmt):
+            result = await self.execute(stmt)
+            rows = result.scalars().all()
+            return rows[0] if rows else None
+        def add(self, obj):
+            if hasattr(obj, 'jti'):
+                session_rows[obj.jti] = obj
+        async def commit(self):
+            pass
+        async def refresh(self, obj):
+            pass
+        async def rollback(self):
+            pass
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+        def scalars(self):
+            class SR:
+                def __init__(self, items):
+                    self._items = items
+                def all(self):
+                    return list(self._items)
+                def first(self):
+                    return self._items[0] if self._items else None
+            return SR(self._rows)
+
+    from app.models import Session as SessionModel
+    session_rows[jti] = SessionModel(
+        jti=jti, username="operator", family_id=family,
+        created_at=__import__("datetime").datetime.now(UTC),
+        expires_at=__import__("datetime").datetime.now(UTC) + timedelta(days=7),
+    )
+
+    fake_session = FakeSession()
+    with patch.object(dbmod, "SessionLocal", lambda: fake_session):
+        r = client.post("/api/auth/refresh", json={"refreshToken": refresh})
+    assert r.status_code == 200, r.text
+    assert r.json()["accessToken"]
     assert client.get("/api/providers", headers=_hdr(r.json()["accessToken"])).status_code == 200
 
 
