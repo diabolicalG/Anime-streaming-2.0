@@ -1,6 +1,9 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, Float, Index, Integer, String, Text
+from sqlalchemy import (
+    JSON, Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import declarative_base
 
 from .config import AGGREGATOR_SCHEMA
@@ -38,12 +41,19 @@ class Provider(Base):
 class ProviderSecret(Base):
     __tablename__ = "provider_secrets"
     __table_args__ = (
+        # Unique constraint prevents duplicate (provider_id, key_name) even under
+        # concurrent writes; the index still serves lookups.
+        UniqueConstraint("provider_id", "key_name", name="uq_provider_secrets_provider_key"),
         Index("ix_provider_secrets_provider_key", "provider_id", "key_name"),
         {"schema": AGGREGATOR_SCHEMA},
     )
 
     id = Column(String(64), primary_key=True)
-    provider_id = Column(String(64), nullable=False)
+    provider_id = Column(
+        String(64),
+        ForeignKey(f"{AGGREGATOR_SCHEMA}.providers.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     key_name = Column(String(64), nullable=False)
     encrypted_value = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)

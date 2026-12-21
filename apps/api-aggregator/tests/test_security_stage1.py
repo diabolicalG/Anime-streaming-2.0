@@ -104,16 +104,16 @@ class _FakeRegistry:
     async def get_provider(self, pid):
         return (await self.list_providers())[0] if pid == "p1" else None
 
-    async def create_provider(self, data):
+    async def create_provider(self, data, actor=None):
         return {"id": data["id"], "created": True}
 
-    async def update_provider(self, pid, data):
+    async def update_provider(self, pid, data, actor=None):
         return {"id": pid, "updated": True}
 
-    async def delete_provider(self, pid):
+    async def delete_provider(self, pid, actor=None):
         return True
 
-    async def store_secret(self, pid, key, value):
+    async def store_secret(self, pid, key, value, actor=None):
         return True
 
     async def get_secret(self, pid, key):

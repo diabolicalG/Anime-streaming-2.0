@@ -559,6 +559,24 @@ class AggregationEngine:
         if self.cache is not None:
             await self.cache.invalidate_provider(pid)
 
+    async def invalidate_provider(self, pid: str):
+        """Full invalidation for a provider: adapter instances + cache.
+
+        Called by the registry when provider configuration changes so that
+        stale adapters (pointing at old base_url/protocol) and cached data
+        are evicted before the next execution.
+        """
+        # Evict cached adapter for this provider and close its HTTP client.
+        cached = self._adapter_cache.pop(pid, None)
+        if cached is not None:
+            adapter = cached[1]
+            self._active_adapters.discard(adapter)
+            try:
+                await adapter.aclose()
+            except Exception:
+                pass
+        await self.invalidate_provider_cache(pid)
+
     # ---------------------------------------------------------------- merge
 
     def _merge(

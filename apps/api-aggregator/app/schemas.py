@@ -55,6 +55,36 @@ class SecretCreate(BaseModel):
     value: str
 
 
+class SecretResponse(BaseModel):
+    keyName: str
+    hasValue: bool
+
+
+class EndpointBase(BaseModel):
+    providerId: str
+    path: str
+    method: str = "GET"
+    rateLimitRpm: int = 60
+    timeoutMs: int = 5000
+    schemaDef: dict[str, Any] = {}
+
+
+class EndpointCreate(EndpointBase):
+    id: str
+
+
+class EndpointUpdate(BaseModel):
+    path: str | None = None
+    method: str | None = None
+    rateLimitRpm: int | None = None
+    timeoutMs: int | None = None
+    schemaDef: dict[str, Any] | None = None
+
+
+class EndpointRecord(EndpointBase):
+    id: str
+
+
 class AggregationRequest(BaseModel):
     providerIds: list[str] | None = None
     strategy: str = Field(default="priority", pattern="^(union|priority|first-success|priority-merge|concurrent|failover)$")

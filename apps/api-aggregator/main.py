@@ -142,6 +142,9 @@ async def lifespan(app: FastAPI):
         max_concurrent_providers=AGGREGATOR_MAX_CONCURRENT_PROVIDERS,
         per_provider_concurrency=AGGREGATOR_PER_PROVIDER_CONCURRENCY,
     )
+    # When provider config changes in the registry, evict stale adapters +
+    # cache so the engine never serves results under the old identity.
+    registry.on_config_change = engine.invalidate_provider
     set_engine(engine)
     await _start_health_task_once()
     await _start_discovery_task_once()
