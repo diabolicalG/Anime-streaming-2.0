@@ -6,7 +6,9 @@ sqlalchemy[asyncio]==2.1.10
 asyncpg==0.32.0
 redis==8.2.1
 python-jose[cryptography]==3.5.0
+# passlib 1.7.4 is incompatible with bcrypt >= 4. Pin bcrypt < 4.
 passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
 cryptography==46.0.5
 python-dotenv==1.0.0
 alembic==1.20.1
@@ -14,4 +16,3 @@ prometheus-client==0.26.0
 greenlet==3.5.6
 pytest==8.3.4
 pytest-asyncio==0.24.0
-httpx==0.28.0

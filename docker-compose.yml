@@ -144,11 +144,16 @@ services:
       dockerfile: Dockerfile
     container_name: anime_api_aggregator
     environment:
+      - NODE_ENV=production
       - AGGREGATOR_PORT=8006
       - DATABASE_URL=postgresql://${DB_USER:-anime_user}:${DB_PASSWORD:-anime_pass}@postgres:5432/anime_streaming?schema=public
+      - AGGREGATOR_DB_PASSWORD=${AGGREGATOR_DB_PASSWORD}
       - REDIS_URL=redis://redis:6379
       - AGGREGATOR_SECRET_KEY=${AGGREGATOR_SECRET_KEY:?AGGREGATOR_SECRET_KEY must be set}
-      - JWT_SECRET=${JWT_SECRET}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set}
+      - AGGREGATOR_ADMIN_PASSWORD=${AGGREGATOR_ADMIN_PASSWORD:?AGGREGATOR_ADMIN_PASSWORD must be set}
+      - AGGREGATOR_OPERATOR_PASSWORD=${AGGREGATOR_OPERATOR_PASSWORD:?AGGREGATOR_OPERATOR_PASSWORD must be set}
+      - AGGREGATOR_VIEWER_PASSWORD=${AGGREGATOR_VIEWER_PASSWORD:?AGGREGATOR_VIEWER_PASSWORD must be set}
       - AGGREGATOR_SCHEMA=api_aggregator
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - ANIME_BACKEND_URL=http://backend:3000
@@ -158,6 +163,11 @@ services:
       - MOVIEBOX_API_URL=http://moviebox:8002
       - ANIVEXA_BASE_URL=http://anivexa:4000
       - ANILIST_API_URL=${ANILIST_API_URL:-https://graphql.anilist.co}
+      - CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS}
+      - TRUSTED_INTERNAL_HOSTS=backend,shivra,kuhi,miruro,moviebox,anivexa
+      - AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK=0
+      - DISCOVERY_INTERVAL_SECONDS=60
+      - HEALTH_CHECK_INTERVAL_SECONDS=30
     expose: ["8006"]
     depends_on:
       postgres:
@@ -170,6 +180,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 10s
 
   frontend:
     build:

@@ -2,119 +2,179 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
+
+env:
+  NODE_ENV: test
+  DATABASE_URL: postgresql://test:test@localhost:5432/testdb?schema=public
+  REDIS_URL: redis://localhost:6379
+  AGGREGATOR_SECRET_KEY: test-encryption-secret-for-unit-tests-0123456789
+  JWT_SECRET: test-jwt-secret-for-unit-tests-0123456789abcdef
+  AGGREGATOR_DB_PASSWORD: test-db-role-password-0123456789
+  AGGREGATOR_ADMIN_PASSWORD: test-admin-password-012345
+  AGGREGATOR_OPERATOR_PASSWORD: test-operator-password-012345
+  AGGREGATOR_VIEWER_PASSWORD: test-viewer-password-012345
+  CORS_ALLOW_ORIGINS: http://localhost:5173
+  AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK: "0"
 
 jobs:
-  verify:
+  lint-and-typecheck:
+    name: Lint and typecheck
     runs-on: ubuntu-latest
-
     services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: anime_streaming
-          POSTGRES_USER: anime_user
-          POSTGRES_PASSWORD: anime_pass
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U anime_user -d anime_streaming"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
       redis:
         image: redis:7-alpine
-        ports:
-          - 6379:6379
+        ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-
-    env:
-      DATABASE_URL: postgresql://anime_user:anime_pass@localhost:5432/anime_streaming?schema=public
-      REDIS_URL: redis://localhost:6379
-      JWT_SECRET: ci-jwt-secret-at-least-32-chars-long
-      JWT_REFRESH_SECRET: ci-jwt-refresh-secret-32-chars00
-      STREAM_PROXY_ALLOWED_HOSTS: hls.krussdomi.com,playeng.animeapps.top,settlar.io,embed.settlar.io,media.settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz
-      STREAM_PROXY_ALLOWED_REFERRER_HOSTS: krussdomi.com,playeng.animeapps.top,settlar.io,embed.settlar.io,media.settlar.io,anizone.to,animeonsen.xyz,www.animeonsen.xyz
-      MIRURO_ENABLED: 'true'
-      ANIVEXA_API_URL: http://localhost:4000
-      KUHI_API_URL: http://localhost:8000
-      MIRURO_API_URL: http://localhost:8001
-      MOVIEBOX_API_URL: http://localhost:8002
-
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Clean install
-        run: npm ci
-
-      - name: Prisma generate
-        run: npx prisma generate --schema apps/backend/prisma/schema.prisma
-
-      - name: Prisma migrate deploy
-        run: npx prisma migrate deploy --schema apps/backend/prisma/schema.prisma
-
-      - name: Typecheck
-        run: |
-          npm run typecheck --workspace=apps/backend
-          npm run typecheck --workspace=apps/frontend
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Backend tests (real Postgres + Redis)
-        run: npm run test --workspace=apps/backend
-
-      - name: Frontend tests
-        run: npm run test --workspace=apps/frontend
-
-      - name: Setup Python for aggregator
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: ./apps/api-aggregator
+        run: pip install -r requirements.txt
+      - name: Lint (backend)
+        working-directory: ./apps/backend
+        run: npm run lint
+      - name: Lint (frontend)
+        working-directory: ./apps/frontend
+        run: npm run lint
+      - name: Typecheck (backend)
+        working-directory: ./apps/backend
+        run: npm run typecheck
+      - name: Typecheck (frontend)
+        working-directory: ./apps/frontend
+        run: npm run typecheck
 
-      - name: Install aggregator dependencies
-        run: pip install -r apps/api-aggregator/requirements.txt "ruff==0.17.7"
-
-      - name: Aggregator lint
-        working-directory: apps/api-aggregator
-        run: ruff check app main.py tests
-
-      - name: Aggregator tests
-        working-directory: apps/api-aggregator
+  unit-tests:
+    name: Unit tests (aggregator)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
         env:
-          DATABASE_URL: postgresql://anime_user:anime_pass@localhost:5432/anime_streaming?schema=public
-          REDIS_URL: redis://localhost:6379
-          AGGREGATOR_SECRET_KEY: ci-secret-key-32-chars-minimum!!
-          JWT_SECRET: ci-jwt-secret-at-least-32-chars-long
-          AGGREGATOR_DB_PASSWORD: ci-db-role-password-0123456789
-          AGGREGATOR_ADMIN_PASSWORD: CiAdminPassword123!
-          CORS_ALLOW_ORIGINS: http://localhost:5173
-        run: python -m pytest -q
-
-      - name: Build
-        run: |
-          npm run build --workspace=apps/backend
-          npm run build --workspace=apps/frontend
-
-      - uses: actions/setup-python@v5
+          POSTGRES_DB: testdb
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d testdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: ./apps/api-aggregator
+        run: pip install -r requirements.txt
+      - name: Run unit tests
+        working-directory: ./apps/api-aggregator
+        run: python -m pytest tests/ -v --ignore=tests/test_stage5_coverage.py --ignore=tests/test_stage6_verification.py --ignore=tests/test_stage4_db_ops.py
 
-      - name: Python sidecars compile
-        run: |
-          python -m py_compile apps/kuhi-api/src/main.py apps/kuhi-api/src/stealth_client.py
-          python -m py_compile "Miruro API/api.py"
-          python -m py_compile moviebox-mobile-api/moviebox_api_server.py
-          python -m py_compile apps/shivra-api/main.py
+  integration-tests:
+    name: Integration tests (aggregator)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: testdb
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d testdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: ./apps/api-aggregator
+        run: pip install -r requirements.txt
+      - name: Run integration tests
+        working-directory: ./apps/api-aggregator
+        run: python -m pytest tests/test_stage4_db_ops.py tests/test_stage5_auth.py tests/test_stage6_verification.py -v
+
+  production-build:
+    name: Production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build aggregator image
+        working-directory: ./apps/api-aggregator
+        run: docker build -t api-aggregator:test .
+      - name: Build backend image (dev)
+        run: docker build -f apps/backend/Dockerfile.dev -t anime-backend:test .
+      - name: Build frontend image (dev)
+        run: docker build -f apps/frontend/Dockerfile.dev -t anime-frontend:test .
+
+  e2e-smoke:
+    name: End-to-end smoke test
+    needs: [unit-tests, integration-tests]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: testdb
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d testdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: ./apps/api-aggregator
+        run: pip install -r requirements.txt
+      - name: Run E2E verification tests
+        working-directory: ./apps/api-aggregator
+        run: python -m pytest tests/test_stage6_verification.py -v

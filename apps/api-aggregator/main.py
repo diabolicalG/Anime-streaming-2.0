@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import socket
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -39,22 +38,8 @@ setup_logging()
 logger = logging.getLogger(__name__)
 
 
-def check_port(port: int):
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        s.bind(("0.0.0.0", port))
-    except OSError as e:
-        raise RuntimeError(f"Port {port} is already in use: {e}") from e
-    finally:
-        s.close()
-
-
 # Fail loudly on missing/weak configuration before anything else runs.
 validate_config()
-
-# Port conflict detection at import time (before uvicorn binds)
-check_port(PORT)
 
 registry = Registry()
 _health_task = None

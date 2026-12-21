@@ -26,10 +26,10 @@ pip install -r requirements.txt
 python -m uvicorn main:app --host 127.0.0.1 --port 8006
 ```
 
-Startup fails loudly if the configured port (default 8006,
-`AGGREGATOR_PORT`) is already in use. In Docker Compose the service is
-**expose-only** (internal network, no host port): see `docker-compose.yml`
-and `docker-compose.prod.yml`.
+Start-up does **not** probe/bind the port before uvicorn; the OS binds it
+directly. In Docker Compose the service is **expose-only** (internal
+network, no host port): see `docker-compose.yml` and
+`docker-compose.prod.yml`.
 
 ### Configuration (`.env.example`)
 
@@ -110,7 +110,11 @@ network isolation is never treated as a substitute for authentication.
 Secrets are encrypted at rest (Fernet, key from `AGGREGATOR_SECRET_KEY`)
 and are never returned by any endpoint; error responses are generic and
 credential-redacted. Login is throttled (5 failures/5 min per
-user+IP → 429); refresh tokens are exchanged via request body only.
+user+IP → 429); refresh tokens are exchanged via request body only,
+rotated on every use (old JTI marked `replaced_by`), and server-side
+sessions are tracked. Revoked or reused refresh tokens revoke their
+entire token family; `POST /api/auth/logout` revokes the session and
+its whole family.
 
 ## Aggregation
 
@@ -128,12 +132,12 @@ curl -X POST localhost:8006/api/aggregate \
 ```
 
 Strategies: `union` (combine, dedupe, record alternatives),
-`first-success` (highest-priority successful provider wins),
-`priority-merge` (per-field highest-priority provider wins; losing values
-preserved under `_sources.<field>.alternatives`). Every merged field carries
-`_sources.<field>.provider` attribution. With `allowPartial: true` (default)
-failed providers are reported in `errors`/`sources` and the response is
-marked `degraded: true`; with `false`, any failure returns `data: null`.
+`first-success` (first acceptable provider wins, cancels remaining work),
+`priority`/`priority-merge` (per-field highest-priority provider wins; losing
+values preserved under `_sources.<field>.alternatives`), `concurrent` (all
+providers run concurrently, every result preserved including failures), and
+`failover` (providers tried sequentially in priority order, stop at first
+acceptable result).
 
 Stream sources keep the backend's contract: only
 `verificationLevel === 'direct_media'` sources are player-eligible; embed-only
@@ -207,10 +211,15 @@ testable with mocked `httpx` (see `tests/test_adapters.py`).
 - **Rate limiting**: per-provider token budget in Redis
   (`RATE_LIMIT_DEFAULT_RPM`); excess requests fail fast and degrade the
   aggregation instead of stampeding the provider.
-- **Routing/failover**: `GET /api/routes` shows the effective order
-  (enabled + circuit-closed first, then priority). Aggregation fans out
-  concurrently, so a failing high-priority provider falls back to the next
-  healthy one automatically.
+- **SSRF protection**: outbound provider URLs are validated before
+  connection — only `http`/`https` schemes, no credentials in URLs, no
+  fragments, and loopback/private/link-local/cloud-metadata destinations
+  are blocked unless explicitly listed in `TRUSTED_INTERNAL_HOSTS`.
+  Redirect destinations are re-validated (public→private redirects blocked).
+
+- **Routing/failover**: (enabled + circuit-closed first, then priority).
+  Aggregation fans out concurrently, so a failing high-priority provider
+  falls back to the next healthy one automatically.
 - **Caching**: successful normalized responses are cached in Redis per
   provider+path+params (`CACHE_DEFAULT_TTL_SECONDS`).
 - **Observability**: structured JSON logs, Prometheus metrics at
