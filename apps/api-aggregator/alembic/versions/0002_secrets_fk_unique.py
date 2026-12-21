@@ -19,31 +19,62 @@ def _schema() -> str:
     return AGGREGATOR_SCHEMA
 
 
+def _constraint_exists(schema: str, table: str, name: str) -> bool:
+    bind = op.get_bind()
+    result = bind.execute(
+        sa.text(
+            f"SELECT 1 FROM pg_constraint WHERE conname = :name "
+            f"AND conrelid = '{schema}.{table}'::regclass "
+            f"AND connamespace = '{schema}'::regnamespace"
+        ),
+        {"name": name},
+    )
+    return result.first() is not None
+
+
+def _index_exists(schema: str, name: str) -> bool:
+    bind = op.get_bind()
+    result = bind.execute(
+        sa.text(
+            f"SELECT 1 FROM pg_indexes WHERE schemaname = '{schema}' AND indexname = :name"
+        ),
+        {"name": name},
+    )
+    return result.first() is not None
+
+
 def upgrade() -> None:
     schema = _schema()
-    # Drop the existing non-unique index; replace with a unique constraint.
-    op.drop_index(
-        "ix_provider_secrets_provider_key",
-        table_name="provider_secrets",
-        schema=schema,
-    )
-    op.create_unique_constraint(
-        "uq_provider_secrets_provider_key",
-        "provider_secrets",
-        ["provider_id", "key_name"],
-        schema=schema,
-    )
-    # Add FK with ON DELETE CASCADE so provider deletion removes credentials.
-    op.create_foreign_key(
-        "fk_provider_secrets_provider_id",
-        "provider_secrets",
-        "providers",
-        ["provider_id"],
-        ["id"],
-        source_schema=schema,
-        referent_schema=schema,
-        ondelete="CASCADE",
-    )
+
+    # Drop the existing non-unique index (idempotent).
+    if _index_exists(schema, "ix_provider_secrets_provider_key"):
+        op.drop_index(
+            "ix_provider_secrets_provider_key",
+            table_name="provider_secrets",
+            schema=schema,
+        )
+
+    # Add unique constraint only if it doesn't already exist.
+    if not _constraint_exists(schema, "provider_secrets", "uq_provider_secrets_provider_key"):
+        op.create_unique_constraint(
+            "uq_provider_secrets_provider_key",
+            "provider_secrets",
+            ["provider_id", "key_name"],
+            schema=schema,
+        )
+
+    # Add FK only if it doesn't already exist.
+    if not _constraint_exists(schema, "provider_secrets", "fk_provider_secrets_provider_id"):
+        op.create_foreign_key(
+            "fk_provider_secrets_provider_id",
+            "provider_secrets",
+            "providers",
+            ["provider_id"],
+            ["id"],
+            source_schema=schema,
+            referent_schema=schema,
+            ondelete="CASCADE",
+        )
 
 
 def downgrade() -> None:
@@ -53,12 +84,14 @@ def downgrade() -> None:
         "provider_secrets",
         schema=schema,
         type_="foreignkey",
+        if_exists=True,
     )
     op.drop_constraint(
         "uq_provider_secrets_provider_key",
         "provider_secrets",
         schema=schema,
         type_="unique",
+        if_exists=True,
     )
     op.create_index(
         "ix_provider_secrets_provider_key",
