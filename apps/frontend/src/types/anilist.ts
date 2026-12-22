@@ -146,6 +146,17 @@ export type MediaFormat =
   | 'NOVEL'
   | 'ONE_SHOT';
 
+export type MediaSource =
+  | 'ORIGINAL'
+  | 'MANGA'
+  | 'LIGHT_NOVEL'
+  | 'VISUAL_NOVEL'
+  | 'VIDEO_GAME'
+  | 'OTHER'
+  | 'NOVEL'
+  | 'DOUJINSHI'
+  | 'ANIME';
+
 export interface AniListSearchResult {
   media: AniListMedia[];
   pageInfo: AniListPageInfo;

@@ -151,6 +151,10 @@ const BROWSE_QUERY = gql`
     $format: MediaFormat
     $season: MediaSeason
     $seasonYear: Int
+    $country: String
+    $source: MediaSource
+    $tag_in: [String]
+    $sort: [MediaSort]
     $page: Int
     $perPage: Int
   ) {
@@ -168,14 +172,77 @@ const BROWSE_QUERY = gql`
         format: $format
         season: $season
         seasonYear: $seasonYear
+        countryOfOrigin: $country
+        source: $source
+        tag_in: $tag_in
         type: ANIME
-        sort: [POPULARITY_DESC, SCORE_DESC]
+        sort: $sort
       ) {
         ...MediaFields
       }
     }
   }
   ${MEDIA_FRAGMENT}
+`;
+
+const SCHEDULE_QUERY = gql`
+  query AiringSchedule($airingAt_greater: Int, $airingAt_lesser: Int, $page: Int, $perPage: Int) {
+    Page(page: $page, perPage: $perPage) {
+      pageInfo {
+        total
+        currentPage
+        lastPage
+        hasNextPage
+        perPage
+      }
+      airingSchedules(airingAt_greater: $airingAt_greater, airingAt_lesser: $airingAt_lesser, sort: TIME) {
+        id
+        airingAt
+        timeUntilAiring
+        episode
+        media {
+          ...MediaFields
+        }
+      }
+    }
+  }
+  ${MEDIA_FRAGMENT}
+`;
+
+const CHARACTERS_QUERY = gql`
+  query AnimeCharacters($id: Int!) {
+    Media(id: $id, type: ANIME) {
+      characters(sort: [ROLE, RELEVANCE], perPage: 25) {
+        edges {
+          role
+          node {
+            id
+            name {
+              full
+              native
+            }
+            image {
+              large
+              medium
+            }
+            description
+          }
+          voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) {
+            id
+            name {
+              full
+              native
+            }
+            image {
+              large
+              medium
+            }
+            language
+          }
+        }
+      }
+    }
+  }
 `;
 
 const RECOMMENDATIONS_QUERY = gql`
@@ -284,6 +351,10 @@ export const anilistService = {
     season?: MediaSeason;
     seasonYear?: number;
     year?: number;
+    country?: string;
+    source?: string;
+    tags?: string[];
+    sort?: string[];
     page?: number;
     perPage?: number;
   }): Promise<AniListBrowseResult> {
@@ -293,6 +364,10 @@ export const anilistService = {
       format: filters.format,
       season: filters.season,
       seasonYear: filters.seasonYear ?? filters.year,
+      country: filters.country,
+      source: filters.source,
+      tag_in: filters.tags,
+      sort: filters.sort ?? ['POPULARITY_DESC', 'SCORE_DESC'],
       page: filters.page ?? 1,
       perPage: filters.perPage ?? 20,
     });
@@ -300,6 +375,40 @@ export const anilistService = {
       media: data.Page.media,
       pageInfo: data.Page.pageInfo,
     };
+  },
+
+  async getSchedule(airingAtGreater: number, airingAtLesser: number, page = 1, perPage = 50): Promise<any> {
+    const data = await client.request(SCHEDULE_QUERY, {
+      airingAt_greater: airingAtGreater,
+      airingAt_lesser: airingAtLesser,
+      page,
+      perPage,
+    }) as any;
+    return {
+      schedules: data.Page.airingSchedules,
+      pageInfo: data.Page.pageInfo,
+    };
+  },
+
+  async getCharacters(anilistId: number): Promise<any> {
+    const data = await client.request(CHARACTERS_QUERY, { id: anilistId }) as any;
+    return data.Media.characters.edges.map((edge: any) => ({
+      role: edge.role,
+      character: {
+        id: edge.node.id,
+        name: edge.node.name.full,
+        nativeName: edge.node.name.native,
+        image: edge.node.image.large ?? edge.node.image.medium,
+        description: edge.node.description,
+      },
+      voiceActors: edge.voiceActors.map((va: any) => ({
+        id: va.id,
+        name: va.name.full,
+        nativeName: va.name.native,
+        image: va.image.large ?? va.image.medium,
+        language: va.language,
+      })),
+    }));
   },
 
   async getRecommendations(anilistId: number): Promise<AniListRecommendationsResult> {
@@ -343,12 +452,13 @@ export const anilistService = {
         }
       `,
       { mediaId, progress, status },
-      { headers: { Authorization: `Bearer ${accessToken}` } }
+      { Authorization: `Bearer ${accessToken}` }
     );
+    const result = data as any;
     return {
-      mediaId: data.saveMediaListEntry.mediaId,
-      progress: data.saveMediaListEntry.progress,
-      status: data.saveMediaListEntry.status,
+      mediaId: result.saveMediaListEntry.mediaId,
+      progress: result.saveMediaListEntry.progress,
+      status: result.saveMediaListEntry.status,
     };
   },
 
@@ -363,8 +473,8 @@ export const anilistService = {
         }
       `,
       {},
-      { headers: { Authorization: `Bearer ${accessToken}` } }
+      { Authorization: `Bearer ${accessToken}` }
     );
-    return { id: data.Viewer.id, name: data.Viewer.name };
+    return { id: (data as any).Viewer.id, name: (data as any).Viewer.name };
   },
 };

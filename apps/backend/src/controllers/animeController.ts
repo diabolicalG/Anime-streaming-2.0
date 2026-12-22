@@ -70,7 +70,12 @@ const browseSchema = z.object({
       .optional(),
     season: z.enum(['WINTER', 'SPRING', 'SUMMER', 'FALL']).optional(),
     year: z.coerce.number().int().min(1970).max(2030).optional(),
+    country: z.string().optional(),
+    source: z.string().optional(),
+    tags: z.string().optional(),
+    sort: z.string().optional(),
     page: z.coerce.number().int().positive().default(1),
+    perPage: z.coerce.number().int().positive().max(50).default(20),
   }),
 });
 
@@ -716,8 +721,12 @@ export const animeController = {
       format: filters.format,
       season: filters.season,
       year: filters.year,
+      country: filters.country,
+      source: filters.source,
+      tags: filters.tags ? filters.tags.split(',') : undefined,
+      sort: filters.sort ? filters.sort.split(',') : undefined,
       page,
-      perPage: 20,
+      perPage: filters.perPage || 20,
     });
     await anilistBrowseCache.set(cacheKey, result, 60 * 60);
     res.json({ success: true, data: result });
@@ -897,6 +906,36 @@ export const animeController = {
     }
   },
 
+  async getSchedule(req: Request, res: Response) {
+    const date = req.query.date as string | undefined;
+    const page = parseInt(req.query.page as string) || 1;
+    const perPage = parseInt(req.query.perPage as string) || 50;
+
+    let start: Date;
+    let end: Date;
+    if (date) {
+      start = new Date(date);
+      start.setHours(0, 0, 0, 0);
+      end = new Date(start);
+      end.setDate(end.getDate() + 1);
+    } else {
+      start = new Date();
+      start.setHours(0, 0, 0, 0);
+      end = new Date(start);
+      end.setDate(end.getDate() + 1);
+    }
+
+    const startTs = Math.floor(start.getTime() / 1000);
+    const endTs = Math.floor(end.getTime() / 1000);
+
+    try {
+      const data = await anilistService.getSchedule(startTs, endTs, page, perPage);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      throw new AppError(500, 'SCHEDULE_ERROR', error.message || 'Failed to fetch schedule');
+    }
+  },
+
   async syncAnilistProgress(req: Request, res: Response) {
     const userId = req.user?.userId;
     if (!userId) {
@@ -926,7 +965,6 @@ export const animeController = {
         parsed.status
       );
 
-      // Also update local watchlist
       await prisma.watchlistItem.upsert({
         where: { userId_animeId: { userId, animeId: parsed.mediaId } },
         update: { progress: parsed.progress, status: parsed.status as any },
@@ -937,6 +975,20 @@ export const animeController = {
     } catch (error: any) {
       if (error instanceof AppError) throw error;
       throw new AppError(500, 'SYNC_ERROR', error.message || 'Failed to sync progress to AniList');
+    }
+  },
+
+  async getCharacters(req: Request, res: Response) {
+    const { id } = req.params;
+    const anilistId = parseInt(id, 10);
+    if (isNaN(anilistId)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid AniList ID');
+    }
+    try {
+      const data = await anilistService.getCharacters(anilistId);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      throw new AppError(500, 'CHARACTERS_ERROR', error.message || 'Failed to fetch characters');
     }
   },
 };

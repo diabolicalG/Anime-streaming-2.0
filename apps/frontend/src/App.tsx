@@ -10,6 +10,7 @@ import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import SearchPage from './pages/SearchPage';
 import BrowsePage from './pages/BrowsePage';
+import SchedulePage from './pages/SchedulePage';
 import SeasonalPage from './pages/SeasonalPage';
 import TrendingPage from './pages/TrendingPage';
 import AnimeDetailPage from './pages/AnimeDetailPage';
@@ -146,6 +147,7 @@ export default function App() {
         <Route path="/search" element={<SearchPage />} />
         <Route path="/browse" element={<BrowsePage />} />
         <Route path="/seasonal" element={<SeasonalPage />} />
+        <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/anime/:anilistId" element={<AnimeDetailPage />} />
         <Route path="/watch/:anilistId/:episode" element={<WatchPage />} />
 

@@ -51,6 +51,8 @@ router.get('/anime/anilist/:id/episodes/:episode/sources', animeController.getAn
 router.get('/anime/anilist/:id/recommendations', animeController.getRecommendations);
 router.get('/anime/anilist/:id/resolve', animeController.resolveProviderId);
 router.get('/anime/popular', animeController.getPopular);
+router.get('/anime/schedule', animeController.getSchedule);
+router.get('/anime/anilist/:id/characters', animeController.getCharacters);
 
 // AniList integration (auth-gated)
 router.get('/anilist/auth/url', authMiddleware, animeController.getAnilistAuthUrl);

@@ -138,6 +138,10 @@ const BROWSE_QUERY = gql`
     $format: MediaFormat
     $season: MediaSeason
     $seasonYear: Int
+    $country: String
+    $source: MediaSource
+    $tag_in: [String]
+    $sort: [MediaSort]
     $page: Int
     $perPage: Int
   ) {
@@ -149,8 +153,11 @@ const BROWSE_QUERY = gql`
         format: $format
         season: $season
         seasonYear: $seasonYear
+        countryOfOrigin: $country
+        source: $source
+        tag_in: $tag_in
         type: ANIME
-        sort: [POPULARITY_DESC, SCORE_DESC]
+        sort: $sort
       ) {
         ...MediaFields
       }
@@ -221,6 +228,10 @@ export const anilistApi = {
     format?: string;
     season?: string;
     seasonYear?: number;
+    country?: string;
+    source?: string;
+    tags?: string[];
+    sort?: string[];
     page?: number;
     perPage?: number;
   }): Promise<AniListBrowseResult> => {
@@ -230,6 +241,10 @@ export const anilistApi = {
       format: filters.format,
       season: filters.season,
       seasonYear: filters.seasonYear,
+      country: filters.country,
+      source: filters.source,
+      tag_in: filters.tags,
+      sort: filters.sort ?? ['POPULARITY_DESC', 'SCORE_DESC'],
       page: filters.page ?? 1,
       perPage: filters.perPage ?? 20,
     });

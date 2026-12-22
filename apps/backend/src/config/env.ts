@@ -37,6 +37,10 @@ const schema = z.object({
   // Required when AGGREGATOR_URL is set and execution integration is used.
   AGGREGATOR_SERVICE_USERNAME: z.string().min(1).optional(),
   AGGREGATOR_SERVICE_PASSWORD: z.string().min(1).optional(),
+  // AniList OAuth (optional — enables AniList progress sync)
+  ANILIST_CLIENT_ID: z.string().optional(),
+  ANILIST_CLIENT_SECRET: z.string().optional(),
+  ANILIST_REDIRECT_URI: z.string().url().optional(),
   MOVIEBOX_DETAIL_TIMEOUT_MS: z.coerce.number().default(30000),
   MOVIEBOX_CATALOGUE_TIMEOUT_MS: z.coerce.number().default(15000),
   MOVIEBOX_RETRY_MAX_ATTEMPTS: z.coerce.number().default(3),

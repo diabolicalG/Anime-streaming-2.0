@@ -24,7 +24,15 @@ const FORMAT_OPTIONS: MediaFormat[] = [
   'TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC',
 ];
 
-const EMPTY_FILTERS = { genre: '', status: '', format: '', season: '', year: '' };
+const EMPTY_FILTERS = { genre: '', status: '', format: '', season: '', year: '', country: '', source: '', tags: '', sort: '' };
+
+const SORT_OPTIONS = [
+  { value: 'POPULARITY_DESC', label: 'Most Popular' },
+  { value: 'SCORE_DESC', label: 'Highest Rated' },
+  { value: 'TRENDING_DESC', label: 'Trending' },
+  { value: 'START_DATE_DESC', label: 'Newest' },
+  { value: 'START_DATE', label: 'Oldest' },
+];
 
 function popularItemToMedia(item: PopularAnimeItem): AniListMedia {
   return {
@@ -61,6 +69,10 @@ function parseFilters(params: URLSearchParams) {
     format: params.get('format') ?? '',
     season: params.get('season') ?? '',
     year: params.get('year') ?? '',
+    country: params.get('country') ?? '',
+    source: params.get('source') ?? '',
+    tags: params.get('tags') ?? '',
+    sort: params.get('sort') ?? '',
   };
 }
 
@@ -103,6 +115,10 @@ export default function BrowsePage() {
         format: filters.format || undefined,
         season: filters.season || undefined,
         seasonYear: /^\d{4}$/.test(filters.year) ? Number(filters.year) : undefined,
+        country: filters.country || undefined,
+        source: filters.source || undefined,
+        tags: filters.tags ? filters.tags.split(',') : undefined,
+        sort: filters.sort ? [filters.sort] : undefined,
         page: pageParam,
         perPage: 24,
       }),
@@ -142,6 +158,10 @@ export default function BrowsePage() {
     filters.format && { label: 'Format', value: filters.format, key: 'format' },
     filters.season && { label: 'Season', value: filters.season, key: 'season' },
     filters.year && { label: 'Year', value: filters.year, key: 'year' },
+    filters.country && { label: 'Country', value: filters.country, key: 'country' },
+    filters.source && { label: 'Source', value: filters.source.replace(/_/g, ' '), key: 'source' },
+    filters.tags && { label: 'Tags', value: filters.tags, key: 'tags' },
+    filters.sort && { label: 'Sort', value: SORT_OPTIONS.find(s => s.value === filters.sort)?.label ?? filters.sort, key: 'sort' },
   ].filter(Boolean) as { label: string; value: string; key: string }[];
 
   return (

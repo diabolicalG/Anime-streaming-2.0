@@ -805,20 +805,26 @@ export default function WatchPage() {
                 </div>
               </div>
               <div className="kuro-watch-episodes-grid">
-                {visibleEpisodes.map((n) => {
-                  const watched = n < epNum || (n === epNum && isCompleted);
-                  return (
-                    <button
-                      key={n}
-                      type="button"
-                      className={`kuro-watch-episode-card ${n === epNum ? 'is-current' : ''} ${watched ? 'is-watched' : ''}`}
-                      onClick={() => navigate(`/watch/${anilistId}/${n}`)}
-                    >
-                      <span className="kuro-watch-episode-number">EP {n}</span>
-                      {watched && <span className="kuro-watch-episode-watched">✓</span>}
-                    </button>
-                  );
-                })}
+                 {visibleEpisodes.map((n) => {
+                   const watched = n < epNum || (n === epNum && isCompleted);
+                   // Check if episode is filler from anime data
+                   const epInfo = (anime.data as any)?.episodesList?.find((e: any) => e.number === n);
+                   const isFiller = epInfo?.filler === true;
+                   const isRecap = epInfo?.isRecap === true;
+                   return (
+                     <button
+                       key={n}
+                       type="button"
+                       className={`kuro-watch-episode-card ${n === epNum ? 'is-current' : ''} ${watched ? 'is-watched' : ''} ${isFiller ? 'is-filler' : ''}`}
+                       onClick={() => navigate(`/watch/${anilistId}/${n}`)}
+                     >
+                       <span className="kuro-watch-episode-number">EP {n}</span>
+                       {isFiller && <span className="kuro-episode-filler-badge" style={{ fontSize: 9, background: '#f59e0b', color: '#000', padding: '1px 4px', borderRadius: 3, marginLeft: 4 }}>Filler</span>}
+                       {isRecap && <span className="kuro-episode-recap-badge" style={{ fontSize: 9, background: '#6b7280', color: '#fff', padding: '1px 4px', borderRadius: 3, marginLeft: 4 }}>Recap</span>}
+                       {watched && <span className="kuro-watch-episode-watched">✓</span>}
+                     </button>
+                   );
+                 })}
               </div>
             </section>
 

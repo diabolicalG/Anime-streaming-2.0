@@ -112,11 +112,23 @@ export default function AnimeDetailPage() {
 
   // ---- Recommendations (derived, no extra fetch) ----
   const recommendations: AniListMedia[] = useMemo(() => {
-    const nodes = animeQuery.data?.recommendations?.nodes ?? [];
+    const nodes = anime?.recommendations?.nodes ?? [];
     return nodes
       .map((node) => node.mediaRecommendation)
       .filter((media): media is AniListMedia => media != null);
-  }, [animeQuery.data?.recommendations?.nodes]);
+  }, [anime?.recommendations?.nodes]);
+
+  // ---- Characters & Voice Actors ----
+  const { data: charactersData } = useQuery({
+    queryKey: ['characters', anilistId],
+    queryFn: async () => {
+      const { data } = await api.get(`/api/anime/anilist/${anilistId}/characters`);
+      return data.data ?? [];
+    },
+    enabled: !!anilistId && activeTab === 'related',
+    staleTime: 60 * 60 * 1000,
+  });
+  const characters = (charactersData ?? []) as any[];
 
   // ---- Episode sources ----
   const sourceQuery = useQuery({
@@ -449,6 +461,41 @@ export default function AnimeDetailPage() {
               <div className="kuro-related-tab">
                 <RelatedRail title="Related" items={anime.relations?.edges?.map(e => e.node).filter(Boolean) as AniListMedia[] || []} eyebrow="FRANCHISE" />
                 <RelatedRail title="Recommendations" items={recommendations} eyebrow="MORE LIKE THIS" />
+
+                {/* Characters & Voice Actors */}
+                {characters.length > 0 && (
+                  <section className="kuro-section" style={{ marginTop: 24 }}>
+                    <div className="kuro-page-head">
+                      <div className="kuro-eyebrow">CHARACTERS</div>
+                      <h2 className="kuro-page-title" style={{ fontSize: 18 }}>Characters & Voice Actors</h2>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 12, marginTop: 12 }}>
+                      {characters.slice(0, 12).map((char: any) => (
+                        <div key={char.character.id} className="kuro-panel" style={{ padding: 12, display: 'flex', gap: 10, alignItems: 'center' }}>
+                          <img
+                            src={char.character.image}
+                            alt={char.character.name}
+                            style={{ width: 48, height: 48, borderRadius: '50%', objectFit: 'cover' }}
+                            loading="lazy"
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {char.character.name}
+                            </div>
+                            <div style={{ fontSize: 11, opacity: 0.6, textTransform: 'capitalize' }}>
+                              {char.role?.toLowerCase()}
+                            </div>
+                            {char.voiceActors?.[0] && (
+                              <div style={{ fontSize: 11, opacity: 0.5, marginTop: 2 }}>
+                                VA: {char.voiceActors[0].name}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </div>
             )}
           </section>
