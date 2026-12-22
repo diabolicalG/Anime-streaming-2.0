@@ -14,6 +14,7 @@ import SchedulePage from './pages/SchedulePage';
 import MoodMatchPage from './pages/MoodMatchPage';
 import VisualSearchPage from './pages/VisualSearchPage';
 import StatsPage from './pages/StatsPage';
+import TriviaPage from './pages/TriviaPage';
 import SeasonalPage from './pages/SeasonalPage';
 import TrendingPage from './pages/TrendingPage';
 import AnimeDetailPage from './pages/AnimeDetailPage';
@@ -154,6 +155,7 @@ export default function App() {
         <Route path="/mood-match" element={<MoodMatchPage />} />
         <Route path="/visual-search" element={<VisualSearchPage />} />
         <Route path="/stats" element={<StatsPage />} />
+        <Route path="/trivia" element={<TriviaPage />} />
         <Route path="/anime/:anilistId" element={<AnimeDetailPage />} />
         <Route path="/watch/:anilistId/:episode" element={<WatchPage />} />
 

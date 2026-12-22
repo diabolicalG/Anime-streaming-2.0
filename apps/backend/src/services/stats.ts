@@ -1,4 +1,5 @@
 import { prisma } from '../config/prisma';
+import { anilistService } from './anilist';
 
 export interface UserStats {
   totalEpisodes: number;
@@ -55,12 +56,32 @@ export const statsService = {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 10);
 
-    const topAnime = topAnimeIds.map(([animeId, count]) => ({
-      animeId,
-      title: `Anime #${animeId}`,
-      episodes: count,
-      hours: Math.round((count * 24) / 60 * 10) / 10, // estimate 24 min/ep
-    }));
+    // Fetch real titles from AniList
+    const topAnime = await Promise.all(
+      topAnimeIds.map(async ([animeId, count]) => {
+        try {
+          const detail = await anilistService.getDetail(animeId);
+          const title =
+            detail.media.title?.userPreferred ??
+            detail.media.title?.english ??
+            detail.media.title?.romaji ??
+            `Anime #${animeId}`;
+          return {
+            animeId,
+            title,
+            episodes: count,
+            hours: Math.round((count * 24) / 60 * 10) / 10, // estimate 24 min/ep
+          };
+        } catch {
+          return {
+            animeId,
+            title: `Anime #${animeId}`,
+            episodes: count,
+            hours: Math.round((count * 24) / 60 * 10) / 10,
+          };
+        }
+      })
+    );
 
     // Monthly activity
     const monthlyMap = new Map<string, number>();

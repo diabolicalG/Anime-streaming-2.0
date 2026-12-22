@@ -22,6 +22,7 @@ import {
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
+import { detectSkipTimes } from '../../services/audioFingerprint';
 import { useHls } from './useHls';
 import { EmbedPlayer } from './EmbedPlayer';
 import { useMobilePlayer } from '../../hooks/useMobilePlayer';
@@ -672,9 +673,34 @@ function VideoPlayerHls({
   // Skip Intro/Outro (Smart + Manual)
   // =========================================================================
 
-  const skipTimes = source?.skipTimes;
+  const providerSkipTimes = source?.skipTimes;
+  const [detectedSkipTimes, setDetectedSkipTimes] = useState<{
+    intro?: { start: number; end: number };
+    outro?: { start: number; end: number };
+  } | null>(null);
+  const skipTimes = providerSkipTimes ?? detectedSkipTimes;
   const [skipButtonVisible, setSkipButtonVisible] = useState(false);
   const skipButtonTypeRef = useRef<'intro' | 'outro' | null>(null);
+
+  // Detect intro/outro via audio fingerprinting when provider doesn't supply skip times.
+  useEffect(() => {
+    if (!providerSkipTimes) {
+      const videoEl = videoRef.current;
+      if (!videoEl || !source) return;
+
+      let cancelled = false;
+      (async () => {
+        const result = await detectSkipTimes(videoEl, 0, 0, providerSkipTimes);
+        if (!cancelled && result) {
+          setDetectedSkipTimes(result);
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [source, providerSkipTimes]);
 
   // Detect intro/outro windows and show skip button.
   useEffect(() => {
