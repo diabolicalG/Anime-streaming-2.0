@@ -4,6 +4,7 @@ import { providerRegistry } from '../services/streaming';
 import { streamResolver } from '../services/streaming/StreamResolver';
 import { mappingService } from '../services/mapping';
 import { anilistService } from '../services/anilist';
+import { env } from '../config/env';
 import { encodeToken, encodeProxyHeaders } from '../stream/proxy';
 import { ProviderName, StreamSource, filterSourcesForAudio, availableAudioOf, AudioKind } from '../services/streaming/Provider';
 import { aggregatorService } from '../routes/aggregator';
@@ -829,5 +830,113 @@ export const animeController = {
       });
     }
     res.json({ success: true, data: resolved });
+  },
+
+  async getAnilistAuthUrl(req: Request, res: Response) {
+    const clientId = env.ANILIST_CLIENT_ID;
+    const redirectUri = env.ANILIST_REDIRECT_URI;
+    if (!clientId || !redirectUri) {
+      throw new AppError(500, 'CONFIG_ERROR', 'AniList OAuth not configured');
+    }
+    const scope = 'user';
+    const url = `https://anilist.co/api/v2/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}`;
+    res.json({ success: true, data: { authUrl: url } });
+  },
+
+  async anilistAuthCallback(req: Request, res: Response) {
+    const { code } = req.query;
+    const clientId = env.ANILIST_CLIENT_ID;
+    const clientSecret = env.ANILIST_CLIENT_SECRET;
+    const redirectUri = env.ANILIST_REDIRECT_URI;
+    if (!clientId || !clientSecret || !redirectUri || !code) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Missing OAuth parameters');
+    }
+    try {
+      const tokenRes = await fetch('https://anilist.co/api/v2/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          code,
+        }),
+      });
+      const tokenData = await tokenRes.json();
+      if (!tokenRes.ok || tokenData.error) {
+        throw new AppError(400, 'OAUTH_ERROR', tokenData.error_description || 'OAuth token exchange failed');
+      }
+      const { access_token: accessToken, expires_in: expiresIn } = tokenData;
+
+      // Get viewer info to link AniList account
+      const viewer = await anilistService.getViewer(accessToken);
+
+      const userId = req.user?.userId;
+      if (!userId) {
+        throw new AppError(401, 'UNAUTHORIZED', 'User not authenticated');
+      }
+
+      await prisma.userPreferences.upsert({
+        where: { userId },
+        update: { anilistToken: accessToken, anilistUserId: viewer.id },
+        create: { userId, anilistToken: accessToken, anilistUserId: viewer.id },
+      });
+
+      res.json({
+        success: true,
+        data: {
+          anilistUserId: viewer.id,
+          anilistName: viewer.name,
+          expiresIn,
+        },
+      });
+    } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(500, 'OAUTH_ERROR', error.message || 'OAuth callback failed');
+    }
+  },
+
+  async syncAnilistProgress(req: Request, res: Response) {
+    const userId = req.user?.userId;
+    if (!userId) {
+      throw new AppError(401, 'UNAUTHORIZED', 'User not authenticated');
+    }
+
+    const schema = z.object({
+      mediaId: z.number().int().positive(),
+      progress: z.number().int().nonnegative(),
+      status: z.enum(['CURRENT', 'COMPLETED', 'PLANNING', 'DROPPED', 'PAUSED']),
+    });
+    const parsed = schema.parse(req.body);
+
+    const prefs = await prisma.userPreferences.findUnique({
+      where: { userId },
+      select: { anilistToken: true, anilistUserId: true },
+    });
+    if (!prefs?.anilistToken) {
+      throw new AppError(400, 'NOT_CONNECTED', 'AniList account not connected');
+    }
+
+    try {
+      const result = await anilistService.saveMediaListEntry(
+        prefs.anilistToken,
+        parsed.mediaId,
+        parsed.progress,
+        parsed.status
+      );
+
+      // Also update local watchlist
+      await prisma.watchlistItem.upsert({
+        where: { userId_animeId: { userId, animeId: parsed.mediaId } },
+        update: { progress: parsed.progress, status: parsed.status as any },
+        create: { userId, animeId: parsed.mediaId, progress: parsed.progress, status: parsed.status as any },
+      });
+
+      res.json({ success: true, data: result });
+    } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(500, 'SYNC_ERROR', error.message || 'Failed to sync progress to AniList');
+    }
   },
 };

@@ -14,6 +14,10 @@ import {
   PictureInPicture2,
   Settings2,
   Check,
+  SkipForward,
+  Camera,
+  Volume2 as VolumeBoostIcon,
+  Theater,
 } from 'lucide-react';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -29,6 +33,8 @@ interface VideoPlayerProps {
   onEnded?: () => void;
   onPause?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
+  onPrevEpisode?: () => void;
+  onNextEpisode?: () => void;
   initialTime?: number;
   preferredSubtitleLang?: string;
   onLevelsChange?: (levels: { height: number; bitrate: number }[]) => void;
@@ -54,6 +60,8 @@ function VideoPlayerHls({
   onEnded,
   onPause,
   onTimeUpdate,
+  onPrevEpisode,
+  onNextEpisode,
   initialTime = 0,
   preferredSubtitleLang,
   onLevelsChange,
@@ -77,6 +85,10 @@ function VideoPlayerHls({
     subtitleOffset,
     subtitleStyle,
     audioTrack,
+    autoSkipIntro,
+    autoSkipOutro,
+    audioBoost,
+    theaterMode,
   } = usePlayerStore(
     useShallow((state) => ({
       isPlaying: state.isPlaying,
@@ -87,6 +99,10 @@ function VideoPlayerHls({
       subtitleOffset: state.subtitleOffset,
       subtitleStyle: state.subtitleStyle,
       audioTrack: state.audioTrack,
+      autoSkipIntro: state.autoSkipIntro,
+      autoSkipOutro: state.autoSkipOutro,
+      audioBoost: state.audioBoost,
+      theaterMode: state.theaterMode,
     }))
   );
 
@@ -101,6 +117,8 @@ function VideoPlayerHls({
   const setAudioTracks = usePlayerStore((s) => s.setAudioTracks);
   const setAudioTrack = usePlayerStore((s) => s.setAudioTrack);
   const selectSubtitle = usePlayerStore((s) => s.selectSubtitle);
+  const setAudioBoost = usePlayerStore((s) => s.setAudioBoost);
+  const toggleTheaterMode = usePlayerStore((s) => s.toggleTheaterMode);
 
   // ---- HLS ----
   const {
@@ -125,8 +143,10 @@ function VideoPlayerHls({
     onEnded,
     onPause,
     onTimeUpdate,
+    onPrevEpisode,
+    onNextEpisode,
   });
-  callbacksRef.current = { onReady, onError, onEnded, onPause, onTimeUpdate };
+  callbacksRef.current = { onReady, onError, onEnded, onPause, onTimeUpdate, onPrevEpisode, onNextEpisode };
 
   const seekBy = useCallback(
     (delta: number) => {
@@ -599,6 +619,148 @@ function VideoPlayerHls({
   }, [sourceUrl, setPlaying]);
 
   // =========================================================================
+  // Audio Boost (Web Audio API)
+  // =========================================================================
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
+
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    let ctx: AudioContext | null = null;
+    let gain: GainNode | null = null;
+    let source: MediaElementAudioSourceNode | null = null;
+
+    try {
+      ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      gain = ctx.createGain();
+      gain.gain.value = audioBoost ? 1.5 : 1.0;
+      source = ctx.createMediaElementSource(videoEl);
+      source.connect(gain);
+      gain.connect(ctx.destination);
+    } catch {
+      // Web Audio API not supported — fall back to native volume.
+    }
+
+    audioCtxRef.current = ctx;
+    gainNodeRef.current = gain;
+
+    return () => {
+      try {
+        source?.disconnect();
+        gain?.disconnect();
+        ctx?.close();
+      } catch {
+        /* ignore */
+      }
+      audioCtxRef.current = null;
+      gainNodeRef.current = null;
+    };
+  }, [audioBoost]);
+
+  // Apply boost gain when toggled.
+  useEffect(() => {
+    const gain = gainNodeRef.current;
+    const ctx = audioCtxRef.current;
+    if (!gain || !ctx) return;
+    gain.gain.setValueAtTime(audioBoost ? 1.5 : 1.0, ctx.currentTime);
+  }, [audioBoost]);
+
+  // =========================================================================
+  // Skip Intro/Outro (Smart + Manual)
+  // =========================================================================
+
+  const skipTimes = source?.skipTimes;
+  const [skipButtonVisible, setSkipButtonVisible] = useState(false);
+  const skipButtonTypeRef = useRef<'intro' | 'outro' | null>(null);
+
+  // Detect intro/outro windows and show skip button.
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    const checkSkip = () => {
+      const ct = videoEl.currentTime;
+      let show = false;
+      let type: 'intro' | 'outro' | null = null;
+
+      if (autoSkipIntro && skipTimes?.intro) {
+        const { start, end } = skipTimes.intro;
+        if (ct >= start && ct < end) {
+          show = true;
+          type = 'intro';
+        }
+        // Auto-skip intro
+        if (ct >= start && ct < start + 2) {
+          videoEl.currentTime = end;
+          void videoEl.play().catch(() => {});
+        }
+      }
+      if (!show && autoSkipOutro && skipTimes?.outro) {
+        const { start, end } = skipTimes.outro;
+        if (ct >= start && ct < end) {
+          show = true;
+          type = 'outro';
+        }
+      }
+
+      setSkipButtonVisible(show);
+      skipButtonTypeRef.current = type;
+    };
+
+    videoEl.addEventListener('timeupdate', checkSkip);
+    return () => videoEl.removeEventListener('timeupdate', checkSkip);
+  }, [skipTimes, autoSkipIntro, autoSkipOutro]);
+
+  const handleSkipIntroOutro = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !skipButtonTypeRef.current || !skipTimes) return;
+    const type = skipButtonTypeRef.current;
+    const target = type === 'intro' ? skipTimes.intro?.end : skipTimes.outro?.end;
+    if (target === undefined) return;
+    videoEl.currentTime = target;
+    void videoEl.play().catch(() => {});
+  }, [skipTimes]);
+
+  // =========================================================================
+  // Screenshot capture
+  // =========================================================================
+
+  const handleScreenshot = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = videoEl.videoWidth;
+    canvas.height = videoEl.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(videoEl, 0, 0, videoEl.videoWidth, videoEl.videoHeight);
+    const dataUrl = canvas.toDataURL('image/png');
+    const link = document.createElement('a');
+    const ts = Math.floor(videoEl.currentTime);
+    link.download = `anime_ep_${ts}.png`;
+    link.href = dataUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }, []);
+
+  // =========================================================================
+  // Theater mode
+  // =========================================================================
+
+  const containerClass = theaterMode
+    ? 'kuro-video-player relative w-[90vw] aspect-video bg-black group subtitle-style-'
+    : 'kuro-video-player relative w-full aspect-video bg-black group subtitle-style-';
+
+  // =========================================================================
+  // Smart Auto-Skip state
+  // =========================================================================
+
+
+  // =========================================================================
   // Controls visibility
   // Controls stay visible while paused, buffering, ended, or while a menu is
   // open. During normal playback they fade after inactivity and reappear when
@@ -762,7 +924,36 @@ function VideoPlayerHls({
         event.target instanceof HTMLTextAreaElement
       )
         return;
-      const handledCodes = ['Space', 'KeyK', 'ArrowLeft', 'ArrowRight', 'KeyM', 'KeyF', 'KeyJ'];
+      const handledCodes = [
+        'Space',
+        'KeyK',
+        'ArrowLeft',
+        'ArrowRight',
+        'KeyM',
+        'KeyF',
+        'KeyJ',
+        'Digit0',
+        'Digit1',
+        'Digit2',
+        'Digit3',
+        'Digit4',
+        'Digit5',
+        'Digit6',
+        'Digit7',
+        'Digit8',
+        'Digit9',
+        'Comma',
+        'Period',
+        'ShiftEnter',
+        'KeyT',
+        'ArrowUp',
+        'ArrowDown',
+        'KeyC',
+        'KeyP',
+        'KeyB',
+        'KeyS',
+        'Escape',
+      ];
       if (!handledCodes.includes(event.code)) return;
       pokeControls();
       switch (event.code) {
@@ -779,6 +970,14 @@ function VideoPlayerHls({
           event.preventDefault();
           seekBy(10);
           break;
+        case 'ArrowUp':
+          event.preventDefault();
+          setVolume(Math.min(1, storeVolume + 0.1));
+          break;
+        case 'ArrowDown':
+          event.preventDefault();
+          setVolume(Math.max(0, storeVolume - 0.1));
+          break;
         case 'KeyM':
           event.preventDefault();
           setIsMuted((m) => !m);
@@ -787,18 +986,64 @@ function VideoPlayerHls({
           event.preventDefault();
           toggleFullscreen();
           break;
+        case 'KeyT':
+          event.preventDefault();
+          toggleTheaterMode();
+          break;
         case 'KeyJ':
           event.preventDefault();
           void mobile.enterPip();
           break;
+        case 'KeyC':
+          event.preventDefault();
+          setOpenMenu((current) => (current === 'subtitle' ? null : 'subtitle'));
+          break;
+        case 'KeyS':
+          event.preventDefault();
+          void handleScreenshot();
+          break;
+        case 'KeyP':
+          event.preventDefault();
+          callbacksRef.current.onPrevEpisode?.();
+          break;
+        case 'KeyB':
+          event.preventDefault();
+          callbacksRef.current.onNextEpisode?.();
+          break;
+        case 'Comma':
+          event.preventDefault();
+          setPlaybackRate(Math.max(0.5, playbackRate - 0.25));
+          break;
+        case 'Period':
+          event.preventDefault();
+          setPlaybackRate(Math.min(2, playbackRate + 0.25));
+          break;
+        case 'ShiftEnter':
+          event.preventDefault();
+          void handleSkipIntroOutro();
+          break;
+        case 'Escape':
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+          } else if (theaterMode) {
+            toggleTheaterMode();
+          } else if (openMenu) {
+            setOpenMenu(null);
+          }
+          break;
         default:
+          // Digit keys 0-9: jump to percentage
+          if (event.code.startsWith('Digit')) {
+            const pct = Number(event.code.replace('Digit', '')) / 10;
+            seekTo(pct);
+          }
           break;
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [togglePlay, seekBy, mobile.enterPip, toggleFullscreen, pokeControls]);
+  }, [togglePlay, seekBy, mobile.enterPip, toggleFullscreen, pokeControls, toggleTheaterMode, handleScreenshot, handleSkipIntroOutro, theaterMode, openMenu, setOpenMenu]);
 
   // =========================================================================
   // Render
@@ -820,7 +1065,7 @@ function VideoPlayerHls({
   return (
     <div
       ref={containerRef}
-      className={`kuro-video-player relative w-full aspect-video bg-black group subtitle-style-${subtitleStyle}`}
+      className={`${containerClass}subtitle-style-${subtitleStyle}`}
       onPointerDown={pokeControls}
       onPointerMove={(e) => {
         if (e.pointerType !== 'touch') pokeControls();
@@ -864,6 +1109,24 @@ function VideoPlayerHls({
           className="kuro-video-central-play absolute left-1/2 top-1/2 z-30 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full shadow-2xl transition-transform"
         >
           <Play size={ICON_SIZE} fill="currentColor" />
+        </button>
+      )}
+
+      {/* Skip Intro/Outro button (floating, appears during intro/outro windows). */}
+      {skipButtonVisible && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleSkipIntroOutro();
+          }}
+          aria-label={skipButtonTypeRef.current === 'intro' ? 'Skip Intro' : 'Skip Outro'}
+          className="kuro-video-skip-button absolute left-1/2 top-1/4 z-40 flex -translate-x-1/2 items-center gap-2 px-4 py-2 rounded-full bg-black/80 backdrop-blur-sm border border-white/20 text-white"
+        >
+          <SkipForward size={16} fill="currentColor" />
+          <span className="text-sm font-medium">
+            {skipButtonTypeRef.current === 'intro' ? 'Skip Intro' : 'Skip Outro'}
+          </span>
         </button>
       )}
 
@@ -1179,6 +1442,45 @@ function VideoPlayerHls({
               <PictureInPicture2 size={ICON_SIZE} />
             </button>
           )}
+
+          {/* Theater mode. */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void toggleTheaterMode();
+            }}
+            aria-label={theaterMode ? 'Exit theater mode' : 'Theater mode'}
+            className={`kuro-video-control-button ${theaterMode ? 'is-active' : ''}`}
+          >
+            <Theater size={ICON_SIZE} />
+          </button>
+
+          {/* Audio boost. */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAudioBoost(!audioBoost);
+            }}
+            aria-label={audioBoost ? 'Disable audio boost' : 'Audio boost'}
+            className={`kuro-video-control-button ${audioBoost ? 'is-active' : ''}`}
+          >
+            <VolumeBoostIcon size={ICON_SIZE} />
+          </button>
+
+          {/* Screenshot. */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleScreenshot();
+            }}
+            aria-label="Screenshot"
+            className="kuro-video-control-button"
+          >
+            <Camera size={ICON_SIZE} />
+          </button>
 
           {/* Fullscreen. */}
           <button

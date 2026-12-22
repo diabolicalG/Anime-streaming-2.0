@@ -47,11 +47,15 @@ router.get('/anime/seasonal', animeController.getSeasonal);
 router.get('/anime/browse', animeController.getBrowse);
 router.get('/anime/:id', animeController.getAnimeInfo);
 router.get('/anime/anilist/:id', animeController.getAnilistDetail);
-router.get('/anime/:id/episodes/:episode/sources', animeController.getEpisodeSources);
 router.get('/anime/anilist/:id/episodes/:episode/sources', animeController.getAnilistEpisodeSources);
 router.get('/anime/anilist/:id/recommendations', animeController.getRecommendations);
 router.get('/anime/anilist/:id/resolve', animeController.resolveProviderId);
 router.get('/anime/popular', animeController.getPopular);
+
+// AniList integration (auth-gated)
+router.get('/anilist/auth/url', authMiddleware, animeController.getAnilistAuthUrl);
+router.get('/anilist/auth/callback', authMiddleware, animeController.anilistAuthCallback);
+router.post('/anilist/progress', authMiddleware, animeController.syncAnilistProgress);
 
 // Comments (auth-gated create, public read)
 router.use('/anime', commentRoutes);

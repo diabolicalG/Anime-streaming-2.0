@@ -23,12 +23,24 @@ interface PlayerState {
   duration: number;
   fullscreen: boolean;
   pip: boolean;
+  theaterMode: boolean;
   resumePosition: number;
   subtitleOffset: number;
   subtitleStyle: SubtitleStyle;
   audioTrack: number;
   audioTracks: AudioTrackInfo[];
   audioMode: 'sub' | 'dub';
+  autoSkipIntro: boolean;
+  autoSkipOutro: boolean;
+  autoNextDelay: number;
+  forceMaxQuality: boolean;
+  audioBoost: boolean;
+  accentColor: string;
+  theme: 'light' | 'dark' | 'system';
+  reducedMotion: boolean;
+  highContrast: boolean;
+  dyslexiaFont: boolean;
+  colorblindMode: 'protanopia' | 'deuteranopia' | 'tritanopia' | null;
 
   setAudioMode: (mode: 'sub' | 'dub') => void;
   setManifestSubtitles: (tracks: SubtitleTrack[]) => void;
@@ -49,6 +61,19 @@ interface PlayerState {
   setDuration: (duration: number) => void;
   toggleFullscreen: () => void;
   togglePip: () => void;
+  toggleTheaterMode: () => void;
+  setTheaterMode: (enabled: boolean) => void;
+  setAutoSkipIntro: (enabled: boolean) => void;
+  setAutoSkipOutro: (enabled: boolean) => void;
+  setAutoNextDelay: (delay: number) => void;
+  setForceMaxQuality: (enabled: boolean) => void;
+  setAudioBoost: (enabled: boolean) => void;
+  setAccentColor: (color: string) => void;
+  setTheme: (theme: 'light' | 'dark' | 'system') => void;
+  setReducedMotion: (enabled: boolean) => void;
+  setHighContrast: (enabled: boolean) => void;
+  setDyslexiaFont: (enabled: boolean) => void;
+  setColorblindMode: (mode: 'protanopia' | 'deuteranopia' | 'tritanopia' | null) => void;
   reset: () => void;
 }
 
@@ -68,12 +93,24 @@ const initialState = {
   duration: 0,
   fullscreen: false,
   pip: false,
+  theaterMode: false,
   resumePosition: 0,
   subtitleOffset: 0,
   subtitleStyle: 'default' as SubtitleStyle,
   audioTrack: -1,
   audioTracks: [] as AudioTrackInfo[],
   audioMode: 'sub' as 'sub' | 'dub',
+  autoSkipIntro: true,
+  autoSkipOutro: true,
+  autoNextDelay: 5,
+  forceMaxQuality: false,
+  audioBoost: false,
+  accentColor: '#6366f1',
+  theme: 'system' as 'light' | 'dark' | 'system',
+  reducedMotion: false,
+  highContrast: false,
+  dyslexiaFont: false,
+  colorblindMode: null as 'protanopia' | 'deuteranopia' | 'tritanopia' | null,
 };
 
 export const usePlayerStore = create<PlayerState>()(
@@ -120,10 +157,23 @@ export const usePlayerStore = create<PlayerState>()(
       setDuration: (duration) => set({ duration }),
       toggleFullscreen: () => set((state) => ({ fullscreen: !state.fullscreen })),
       togglePip: () => set((state) => ({ pip: !state.pip })),
+      toggleTheaterMode: () => set((state) => ({ theaterMode: !state.theaterMode })),
+      setTheaterMode: (enabled) => set({ theaterMode: enabled }),
       setResumePosition: (resumePosition) => set({ resumePosition }),
       setSubtitleOffset: (subtitleOffset) => set({ subtitleOffset }),
       setSubtitleStyle: (subtitleStyle) => set({ subtitleStyle }),
       setAudioTrack: (audioTrack) => set({ audioTrack }),
+      setAutoSkipIntro: (enabled) => set({ autoSkipIntro: enabled }),
+      setAutoSkipOutro: (enabled) => set({ autoSkipOutro: enabled }),
+      setAutoNextDelay: (delay) => set({ autoNextDelay: delay }),
+      setForceMaxQuality: (enabled) => set({ forceMaxQuality: enabled }),
+      setAudioBoost: (enabled) => set({ audioBoost: enabled }),
+      setAccentColor: (color) => set({ accentColor: color }),
+      setTheme: (theme) => set({ theme }),
+      setReducedMotion: (enabled) => set({ reducedMotion: enabled }),
+      setHighContrast: (enabled) => set({ highContrast: enabled }),
+      setDyslexiaFont: (enabled) => set({ dyslexiaFont: enabled }),
+      setColorblindMode: (mode) => set({ colorblindMode: mode }),
 
       setManifestSubtitles: (tracks) =>
         set({
@@ -144,13 +194,25 @@ export const usePlayerStore = create<PlayerState>()(
     }),
     {
       name: 'kuro-player-storage',
-      version: 1,
+      version: 2,
       partialize: (state) => ({
         volume: state.volume,
         playbackRate: state.playbackRate,
         subtitleStyle: state.subtitleStyle,
         quality: state.quality,
         audioMode: state.audioMode,
+        autoSkipIntro: state.autoSkipIntro,
+        autoSkipOutro: state.autoSkipOutro,
+        autoNextDelay: state.autoNextDelay,
+        forceMaxQuality: state.forceMaxQuality,
+        audioBoost: state.audioBoost,
+        theaterMode: state.theaterMode,
+        accentColor: state.accentColor,
+        theme: state.theme,
+        reducedMotion: state.reducedMotion,
+        highContrast: state.highContrast,
+        dyslexiaFont: state.dyslexiaFont,
+        colorblindMode: state.colorblindMode,
       }),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<PlayerState>;
@@ -170,6 +232,18 @@ export const usePlayerStore = create<PlayerState>()(
             p.audioMode === 'sub' || p.audioMode === 'dub'
               ? p.audioMode
               : current.audioMode,
+          autoSkipIntro: typeof p.autoSkipIntro === 'boolean' ? p.autoSkipIntro : current.autoSkipIntro,
+          autoSkipOutro: typeof p.autoSkipOutro === 'boolean' ? p.autoSkipOutro : current.autoSkipOutro,
+          autoNextDelay: typeof p.autoNextDelay === 'number' ? p.autoNextDelay : current.autoNextDelay,
+          forceMaxQuality: typeof p.forceMaxQuality === 'boolean' ? p.forceMaxQuality : current.forceMaxQuality,
+          audioBoost: typeof p.audioBoost === 'boolean' ? p.audioBoost : current.audioBoost,
+          theaterMode: typeof p.theaterMode === 'boolean' ? p.theaterMode : current.theaterMode,
+          accentColor: typeof p.accentColor === 'string' ? p.accentColor : current.accentColor,
+          theme: p.theme ?? current.theme,
+          reducedMotion: typeof p.reducedMotion === 'boolean' ? p.reducedMotion : current.reducedMotion,
+          highContrast: typeof p.highContrast === 'boolean' ? p.highContrast : current.highContrast,
+          dyslexiaFont: typeof p.dyslexiaFont === 'boolean' ? p.dyslexiaFont : current.dyslexiaFont,
+          colorblindMode: p.colorblindMode ?? current.colorblindMode,
         };
       },
     }

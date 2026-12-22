@@ -324,4 +324,47 @@ export const anilistService = {
     else season = 'FALL';
     return { season, year: now.getFullYear() };
   },
+
+  async saveMediaListEntry(
+    accessToken: string,
+    mediaId: number,
+    progress: number,
+    status: 'CURRENT' | 'COMPLETED' | 'PLANNING' | 'DROPPED' | 'PAUSED'
+  ): Promise<{ mediaId: number; progress: number; status: string }> {
+    const data = await client.request(
+      gql`
+        mutation SaveMediaListEntry($mediaId: Int!, $progress: Int!, $status: MediaListStatus!) {
+          saveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) {
+            id
+            mediaId
+            progress
+            status
+          }
+        }
+      `,
+      { mediaId, progress, status },
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    return {
+      mediaId: data.saveMediaListEntry.mediaId,
+      progress: data.saveMediaListEntry.progress,
+      status: data.saveMediaListEntry.status,
+    };
+  },
+
+  async getViewer(accessToken: string): Promise<{ id: number; name: string }> {
+    const data = await client.request(
+      gql`
+        query Viewer {
+          Viewer {
+            id
+            name
+          }
+        }
+      `,
+      {},
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    return { id: data.Viewer.id, name: data.Viewer.name };
+  },
 };

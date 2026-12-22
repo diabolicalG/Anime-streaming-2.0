@@ -7,6 +7,20 @@ export interface SubtitleTrack {
   lang: string;
   label: string;
   default?: boolean;
+  isForced?: boolean;
+}
+
+export interface SkipTimes {
+  intro?: { start: number; end: number };
+  outro?: { start: number; end: number };
+  skipTimesSource?: 'provider' | 'detected' | 'none';
+}
+
+export interface AudioTrack {
+  label: string;
+  lang: string;
+  url: string;
+  isDefault: boolean;
 }
 
 export interface StreamSource {
@@ -24,6 +38,19 @@ export interface StreamSource {
   referrer?: string;
   sourceLabel?: string;
   audio?: 'sub' | 'dub';
+  resolution?: string;
+  qualityTier?: string;
+  provider?: string;
+  /** Intro/outro skip timestamps in seconds, if known. */
+  skipTimes?: SkipTimes;
+  /** Direct download URL when upstream provides one. */
+  downloadUrl?: string;
+  /** Thumbnail/sprite URL for seek preview (if available). */
+  thumbnailUrl?: string;
+  /** Health score 0-100 based on recent success rate. */
+  healthScore?: number;
+  /** All available audio tracks for this source. */
+  audioTracks?: AudioTrack[];
 }
 
 export interface EpisodeInfo {

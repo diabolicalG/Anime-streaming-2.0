@@ -99,6 +99,8 @@ model UserPreferences {
   subtitleLang    String @default("en")
   videoQuality    String @default("auto")
   audioPreference String @default("sub")
+  anilistToken    String?
+  anilistUserId   Int?
   user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 

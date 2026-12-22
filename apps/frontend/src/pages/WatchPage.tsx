@@ -603,6 +603,14 @@ export default function WatchPage() {
                       checkPrefetch();
                     }}
                     onError={handlePlayerError}
+                    onPrevEpisode={() => {
+                      if (prevEpisode != null) {
+                        navigate(`/watch/${anilistId}/${prevEpisode}`);
+                      }
+                    }}
+                    onNextEpisode={() => {
+                      if (nextEpisode != null) goToNext();
+                    }}
                   />
                 </Suspense>
               </PlayerErrorBoundary>
@@ -841,23 +849,31 @@ export default function WatchPage() {
                       setSources([]);
                       void refetch();
                     }}
-                      initialTime={initialTimeForEpisode}
-                      preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
-                      onEnded={handleEnded}
-                      onPause={() => {
-                        if (user && currentTimeRef.current > 0) {
-                          history.save.mutate({
-                            position: currentTimeRef.current,
-                            completed: durationRef.current > 0 && currentTimeRef.current / durationRef.current >= 0.9,
-                          });
-                        }
-                      }}
-                      onTimeUpdate={(ct, dur) => {
-                        currentTimeRef.current = ct;
-                        durationRef.current = dur;
-                        checkPrefetch();
-                      }}
-                      onError={handlePlayerError}
+                    initialTime={initialTimeForEpisode}
+                    preferredSubtitleLang={user?.preferences?.subtitleLang ?? 'en'}
+                    onEnded={handleEnded}
+                    onPause={() => {
+                      if (user && currentTimeRef.current > 0) {
+                        history.save.mutate({
+                          position: currentTimeRef.current,
+                          completed: durationRef.current > 0 && currentTimeRef.current / durationRef.current >= 0.9,
+                        });
+                      }
+                    }}
+                    onTimeUpdate={(ct, dur) => {
+                      currentTimeRef.current = ct;
+                      durationRef.current = dur;
+                      checkPrefetch();
+                    }}
+                    onError={handlePlayerError}
+                    onPrevEpisode={() => {
+                      if (prevEpisode != null) {
+                        navigate(`/watch/${anilistId}/${prevEpisode}`);
+                      }
+                    }}
+                    onNextEpisode={() => {
+                      if (nextEpisode != null) goToNext();
+                    }}
                     />
                   </Suspense>
                 </PlayerErrorBoundary>

@@ -12,6 +12,11 @@ export interface NormalizedStreamSource extends StreamSource {
   sourceLabel?: string;
   provider?: string;
   subtitleTracks?: SubtitleTrack[];
+  skipTimes?: StreamSource['skipTimes'];
+  thumbnailUrl?: string;
+  downloadUrl?: string;
+  healthScore?: number;
+  audioTracks?: StreamSource['audioTracks'];
 }
 
 export interface StreamResolutionError {
@@ -186,6 +191,11 @@ export class StreamResolver {
         qualityTier,
         sourceLabel: this.hostnameOf(source.referrer),
         provider: providerName,
+        skipTimes: source.skipTimes,
+        thumbnailUrl: source.thumbnailUrl,
+        downloadUrl: source.downloadUrl,
+        healthScore: source.healthScore,
+        audioTracks: source.audioTracks,
       });
     }
 
