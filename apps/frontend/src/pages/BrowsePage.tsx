@@ -286,6 +286,54 @@ export default function BrowsePage() {
                 maxLength={4}
                 onChange={(e) => setYearInput(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
               />
+              <select
+                className="kuro-field-input"
+                aria-label="Country"
+                value={filters.country}
+                onChange={(e) => updateFilter('country', e.target.value)}
+              >
+                <option value="">Country</option>
+                {COUNTRIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+              <select
+                className="kuro-field-input"
+                aria-label="Source"
+                value={filters.source}
+                onChange={(e) => updateFilter('source', e.target.value)}
+              >
+                <option value="">Source</option>
+                {SOURCES.map((s) => (
+                  <option key={s}>{s.replace(/_/g, ' ')}</option>
+                ))}
+              </select>
+              <select
+                className="kuro-field-input"
+                aria-label="Tags"
+                value={filters.tags}
+                onChange={(e) => updateFilter('tags', e.target.value)}
+              >
+                <option value="">Tags</option>
+                <option value="action">Action</option>
+                <option value="comedy">Comedy</option>
+                <option value="drama">Drama</option>
+                <option value="fantasy">Fantasy</option>
+                <option value="romance">Romance</option>
+                <option value="scifi">Sci-Fi</option>
+                <option value="thriller">Thriller</option>
+              </select>
+              <select
+                className="kuro-field-input"
+                aria-label="Sort"
+                value={filters.sort}
+                onChange={(e) => updateFilter('sort', e.target.value)}
+              >
+                <option value="">Sort</option>
+                {SORT_OPTIONS.map((o) => (
+                  <option key={o.value}>{o.label}</option>
+                ))}
+              </select>
             </div>
           )}
         </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { externalLink } from '../lib/externalLink';
 
 type Preferences = { theme: string; autoPlayNext: boolean; skipIntro: boolean; subtitleLang: string; audioPreference: 'auto' | 'sub' | 'dub'; videoQuality: string };
 
@@ -12,8 +13,10 @@ export default function SettingsPage() {
   const [prefs, setPrefs] = useState<Preferences>({
     theme: 'dark', autoPlayNext: true, skipIntro: false, subtitleLang: 'en', audioPreference: 'auto', videoQuality: 'auto',
   });
-  const [username, setUsername] = useState(user?.username ?? '');
-  const [saved, setSaved] = useState(false);
+const [username, setUsername] = useState(user?.username ?? '');
+const [saved, setSaved] = useState(false);
+const [anilistConnected, setAnilistConnected] = useState(false);
+const [anilistUsername, setAnilistUsername] = useState('');
 
   useEffect(() => {
     api.get('/api/user/preferences').then(({ data }) => setPrefs((p) => ({ ...p, ...data.data }))).catch(() => undefined);
@@ -40,7 +43,30 @@ export default function SettingsPage() {
     window.setTimeout(() => setSaved(false), 1800);
   };
 
-  const sections = ['Account & security', 'Playback', 'Subtitles & audio', 'Notifications', 'Privacy', 'Devices'];
+  const connectAniList = async () => {
+    const { data } = await api.get('/api/anilist/auth/url');
+    const authUrl = data.data.authUrl;
+    window.open(authUrl, '_blank', 'noopener,noreferrer');
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 1800);
+  };
+
+  const disconnectAniList = async () => {
+    await api.patch('/api/user/preferences', { anilistToken: null, anilistUserId: null });
+    setAnilistConnected(false);
+    setAnilistUsername('');
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 1800);
+  };
+
+  useEffect(() => {
+    if (user?.preferences?.anilistUserId) {
+      setAnilistConnected(true);
+      setAnilistUsername(user.preferences.anilistUsername || 'AniList account');
+    }
+  }, [user]);
+
+  const sections = ['Account & security', 'Playback', 'Subtitles & audio', 'Notifications', 'Privacy', 'Devices', 'Connected services'];
 
   return (
     <div className="kuro-container kuro-page">
@@ -89,7 +115,35 @@ export default function SettingsPage() {
               </p>
             </div>
           )}
-          <div><button type="button" className="kuro-button kuro-button-primary" onClick={() => void (section === 'Account & security' ? saveProfile() : savePreferences())}>Save changes</button></div>
+          {section === 'Connected services' && (
+            <>
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>AniList</div>
+                <p className="kuro-page-copy" style={{ fontSize: 12, opacity: 0.7, margin: '4px 0' }}>
+                  Sync your watch progress to AniList automatically when you finish watching an episode.
+                </p>
+              </div>
+              {anilistConnected ? (
+                <div className="kuro-panel" style={{ padding: 16, background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                    <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#22c55e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✓</div>
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{anilistUsername}</div>
+                      <div style={{ fontSize: 12, opacity: 0.7 }}>Connected to AniList</div>
+                    </div>
+                  </div>
+                  <button type="button" className="kuro-button kuro-button-outline" onClick={disconnectAniList}>Disconnect</button>
+                </div>
+              ) : (
+                <button type="button" className="kuro-button kuro-button-primary" onClick={connectAniList}>
+                  Connect to AniList
+                </button>
+              )}
+            </>
+          )}
+          {section !== 'Connected services' && (
+            <div><button type="button" className="kuro-button kuro-button-primary" onClick={() => void (section === 'Account & security' ? saveProfile() : savePreferences())}>Save changes</button></div>
+          )}
         </div>
       </section>
     </div>

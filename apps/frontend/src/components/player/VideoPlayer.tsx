@@ -170,7 +170,7 @@ function VideoPlayerHls({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [savedVolume, setSavedVolume] = useState(storeVolume);
   const [openMenu, setOpenMenu] = useState<'quality' | 'subtitle' | 'audio' | null>(null);
-  const [seekTooltip, setSeekTooltip] = useState<{ time: number; x: number } | null>(null);
+  const [seekTooltip, setSeekTooltip] = useState<{ time: number; x: number; thumbnail?: string } | null>(null);
 
   // ---- Derived values ----
   const el = videoRef.current;
@@ -1270,7 +1270,11 @@ function VideoPlayerHls({
               const x = e.clientX - rect.left;
               const fraction = Math.max(0, Math.min(1, x / rect.width));
               const time = fraction * duration;
-              setSeekTooltip({ time, x });
+              setSeekTooltip({
+                time,
+                x,
+                thumbnail: source?.thumbnailUrl,
+              });
             }}
             onMouseLeave={() => setSeekTooltip(null)}
           >
@@ -1292,6 +1296,19 @@ function VideoPlayerHls({
                   transform: 'translateX(-50%)',
                 }}
               >
+                {seekTooltip.thumbnail && (
+                  <img
+                    src={seekTooltip.thumbnail}
+                    alt="preview"
+                    style={{
+                      width: 120,
+                      height: 68,
+                      objectFit: 'cover',
+                      borderRadius: 4,
+                      boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+                    }}
+                  />
+                )}
                 <span>
                   {Math.floor(seekTooltip.time / 60)}:{String(
                     Math.floor(seekTooltip.time % 60)
