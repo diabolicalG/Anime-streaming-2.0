@@ -110,14 +110,6 @@ export default function AnimeDetailPage() {
     staleTime: 60 * 60 * 1000,
   });
 
-  // ---- Recommendations (derived, no extra fetch) ----
-  const recommendations: AniListMedia[] = useMemo(() => {
-    const nodes = anime?.recommendations?.nodes ?? [];
-    return nodes
-      .map((node) => node.mediaRecommendation)
-      .filter((media): media is AniListMedia => media != null);
-  }, [anime?.recommendations?.nodes]);
-
   // ---- Characters & Voice Actors ----
   const { data: charactersData } = useQuery({
     queryKey: ['characters', anilistId],
@@ -160,6 +152,14 @@ export default function AnimeDetailPage() {
   }, [sourceQuery.data, setSources]);
 
   const anime = animeQuery.data;
+
+  // ---- Recommendations (derived, no extra fetch) ----
+  const recommendations: AniListMedia[] = useMemo(() => {
+    const nodes = anime?.recommendations?.nodes ?? [];
+    return nodes
+      .map((node) => node.mediaRecommendation)
+      .filter((media): media is AniListMedia => media != null);
+  }, [anime?.recommendations?.nodes]);
   const totalEpisodes = anime?.episodes ?? 0;
   const nextAiring = anime?.nextAiringEpisode;
 

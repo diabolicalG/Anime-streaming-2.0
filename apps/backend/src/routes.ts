@@ -53,6 +53,11 @@ router.get('/anime/anilist/:id/resolve', animeController.resolveProviderId);
 router.get('/anime/popular', animeController.getPopular);
 router.get('/anime/schedule', animeController.getSchedule);
 router.get('/anime/anilist/:id/characters', animeController.getCharacters);
+router.post('/anime/recommendations/mood', animeController.getMoodRecommendations);
+router.post('/anime/search/visual', animeController.visualSearch);
+router.get('/user/stats', authMiddleware, animeController.getUserStats);
+router.get('/user/watch-heatmap', authMiddleware, animeController.getWatchHeatmap);
+router.get('/anime/trivia', animeController.getTrivia);
 
 // AniList integration (auth-gated)
 router.get('/anilist/auth/url', authMiddleware, animeController.getAnilistAuthUrl);

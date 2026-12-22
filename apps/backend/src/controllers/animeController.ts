@@ -991,4 +991,91 @@ export const animeController = {
       throw new AppError(500, 'CHARACTERS_ERROR', error.message || 'Failed to fetch characters');
     }
   },
+
+  async getMoodRecommendations(req: Request, res: Response) {
+    const schema = z.object({
+      query: z.string().min(1).max(200),
+      limit: z.coerce.number().int().positive().max(50).default(20),
+    });
+    const parsed = schema.parse(req.body);
+
+    try {
+      const { moodMatchService } = await import('../services/moodMatch');
+      const results = await moodMatchService.getRecommendations(parsed.query, parsed.limit);
+      res.json({ success: true, data: results });
+    } catch (error: any) {
+      throw new AppError(500, 'MOOD_MATCH_ERROR', error.message || 'Failed to generate recommendations');
+    }
+  },
+
+  async visualSearch(req: Request, res: Response) {
+    const schema = z.object({
+      image: z.string().min(1),
+    });
+    const parsed = schema.parse(req.body);
+
+    try {
+      // Proxy to trace.moe API
+      const traceRes = await fetch('https://api.trace.moe/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: parsed.image }),
+      });
+      const traceData = await traceRes.json();
+      if (!traceRes.ok) {
+        throw new AppError(502, 'VISUAL_SEARCH_ERROR', 'Visual search service unavailable');
+      }
+
+      const results = (traceData.result ?? []).slice(0, 10).map((r: any) => ({
+        animeId: r.anilist?.id,
+        title: r.anilist?.title?.romaji ?? r.anilist?.title?.english,
+        episode: r.episode,
+        timestamp: r.from,
+        similarity: Math.round((r.similarity ?? 0) * 100),
+        video: r.video,
+        image: r.image,
+      }));
+
+      res.json({ success: true, data: results });
+    } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(500, 'VISUAL_SEARCH_ERROR', error.message || 'Visual search failed');
+    }
+  },
+
+  async getUserStats(req: Request, res: Response) {
+    const userId = req.user?.userId;
+    if (!userId) throw new AppError(401, 'UNAUTHORIZED', 'User not authenticated');
+    try {
+      const { statsService } = await import('../services/stats');
+      const data = await statsService.getUserStats(userId);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      throw new AppError(500, 'STATS_ERROR', error.message || 'Failed to fetch stats');
+    }
+  },
+
+  async getWatchHeatmap(req: Request, res: Response) {
+    const userId = req.user?.userId;
+    if (!userId) throw new AppError(401, 'UNAUTHORIZED', 'User not authenticated');
+    try {
+      const { statsService } = await import('../services/stats');
+      const data = await statsService.getWatchHeatmap(userId);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      throw new AppError(500, 'HEATMAP_ERROR', error.message || 'Failed to fetch heatmap');
+    }
+  },
+
+  async getTrivia(req: Request, res: Response) {
+    const count = parseInt(req.query.count as string) || 10;
+    const difficulty = (req.query.difficulty as string) || 'medium';
+    try {
+      const { triviaService } = await import('../services/trivia');
+      const data = await triviaService.generateQuestions(count, difficulty as any);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      throw new AppError(500, 'TRIVIA_ERROR', error.message || 'Failed to generate trivia');
+    }
+  },
 };
