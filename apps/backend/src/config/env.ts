@@ -75,3 +75,46 @@ export const env = parsed.data;
 export const isProduction = env.NODE_ENV === 'production';
 export const isDevelopment = env.NODE_ENV === 'development';
 export const isTest = env.NODE_ENV === 'test';
+
+/**
+ * Validate production security configuration.
+ * Throws a fatal error if mandatory security config is missing or insecure
+ * defaults are detected in production. This must be called at startup.
+ */
+export function validateProductionSecurity(): void {
+  if (!isProduction) return;
+
+  const problems: string[] = [];
+
+  // JWT secrets must not be default/weak
+  if (env.JWT_SECRET.length < 32 || env.JWT_SECRET === 'change-me-in-production') {
+    problems.push('JWT_SECRET must be a strong secret (at least 32 chars) in production');
+  }
+  if (env.JWT_REFRESH_SECRET.length < 32 || env.JWT_REFRESH_SECRET === 'change-me-in-production') {
+    problems.push('JWT_REFRESH_SECRET must be a strong secret (at least 32 chars) in production');
+  }
+
+  // CORS must not allow wildcard origins in production
+  const corsOrigins = Array.isArray(env.FRONTEND_URL) ? env.FRONTEND_URL : [env.FRONTEND_URL];
+  if (corsOrigins.includes('*')) {
+    problems.push('CORS_ALLOW_ORIGINS must not include wildcard (*) in production');
+  }
+
+  // Demo user password must not be default in production
+  if (env.DEMO_USER_PASSWORD === 'changeme123') {
+    problems.push('DEMO_USER_PASSWORD must be changed from default in production');
+  }
+
+  if (problems.length > 0) {
+    console.error('🚨 Production security validation failed:');
+    for (const problem of problems) {
+      console.error(`  - ${problem}`);
+    }
+    process.exit(1);
+  }
+}
+
+// Run production validation at import time (module load)
+if (isProduction) {
+  validateProductionSecurity();
+}

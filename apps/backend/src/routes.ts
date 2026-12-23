@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { authController } from './controllers/authController';
 import { animeController } from './controllers/animeController';
-import { authMiddleware } from './middleware/auth';
+import { authMiddleware, requireRole } from './middleware/auth';
+import { auditMiddleware } from './middleware/audit';
 import userRoutes from './routes/user';
 import commentRoutes from './routes/comments';
 import movieboxRoutes from './providers/moviebox/moviebox.routes';

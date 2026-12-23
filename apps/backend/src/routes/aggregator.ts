@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { env } from '../config/env';
 import { AggregatorService } from '../services/aggregator';
+import { authMiddleware } from '../middleware/auth';
+import { auditMiddleware } from '../middleware/audit';
+import { ssrfMiddleware } from '../middleware/ssrf';
 
 // Read-only visibility into the internal API aggregator (apps/api-aggregator).
 // The backend is an optional consumer: when AGGREGATOR_URL is unset this
@@ -56,7 +59,7 @@ router.get('/status', async (_req, res) => {
   }
 });
 
-router.post('/execute', async (req, res) => {
+router.post('/execute', authMiddleware, auditMiddleware, ssrfMiddleware, async (req, res) => {
   if (!aggregatorService) {
     res.status(503).json({
       success: false,

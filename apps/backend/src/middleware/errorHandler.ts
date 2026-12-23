@@ -7,12 +7,45 @@ export class AppError extends Error {
   constructor(
     public statusCode: number,
     public code: string,
-    message: string,
+    public message: string,
     public details?: unknown
   ) {
     super(message);
     this.name = 'AppError';
   }
+}
+
+/**
+ * Redact sensitive values from error details before sending to client.
+ * Prevents secrets, tokens, passwords, and keys from leaking in API responses.
+ */
+function redactSecrets(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    const sensitivePatterns = [
+      /password/i, /secret/i, /token/i, /key/i, /credential/i,
+      /auth/i, /jwt/i, /refresh/i, /access/i,
+    ];
+    if (sensitivePatterns.some((p) => p.test(value))) {
+      return '[REDACTED]';
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((v) => redactSecrets(v));
+  }
+  if (typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (/password|secret|token|key|credential|auth|jwt|refresh|access/i.test(key)) {
+        result[key] = '[REDACTED]';
+      } else {
+        result[key] = redactSecrets(val);
+      }
+    }
+    return result;
+  }
+  return value;
 }
 
 export const errorHandler = (
@@ -21,7 +54,7 @@ export const errorHandler = (
   res: Response,
   next: NextFunction
 ): void => {
-  console.error(`[${new Date().toISOString()}] ${req.method} ${req.path}`, err);
+  console.error(`[${new Date().toISOString()}] ${req.method} ${req.path}`, redactSecrets(err));
 
   // Check for AppError-style error first (before instanceof checks that may
   // fail due to module duplication in vitest environments)
@@ -33,7 +66,7 @@ export const errorHandler = (
       error: {
         code: cd,
         message: err.message,
-        details: (err as any).details,
+        details: redactSecrets((err as any).details),
       },
     });
     return;

@@ -311,3 +311,17 @@ model Notification {
   @@index([userId, read, createdAt])
   @@index([userId, createdAt])
 }
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String   // e.g. "PROVIDER_CREATE", "SECRET_ROTATE", "USER_DELETE"
+  target    String?  // target resource type or id
+  detail    Json?    // structured details (no secrets)
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+}
