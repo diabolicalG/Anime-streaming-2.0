@@ -1,5 +1,5 @@
 import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
-import { Component, ReactNode } from 'react';
+import { Component, ReactNode, useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from './store/useAuthStore';
 import { KuroShell } from './components/layout/KuroShell';
 import HomePage from './pages/HomePage';
@@ -15,6 +15,7 @@ import MoodMatchPage from './pages/MoodMatchPage';
 import VisualSearchPage from './pages/VisualSearchPage';
 import StatsPage from './pages/StatsPage';
 import TriviaPage from './pages/TriviaPage';
+import DiscoveryFeedPage from './pages/DiscoveryFeedPage';
 import SeasonalPage from './pages/SeasonalPage';
 import TrendingPage from './pages/TrendingPage';
 import AnimeDetailPage from './pages/AnimeDetailPage';
@@ -23,6 +24,8 @@ import HistoryPage from './pages/HistoryPage';
 import WatchlistPage from './pages/WatchlistPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
+import { CommandPalette } from './components/ui/CommandPalette';
+import { usePlayerStore } from './store/usePlayerStore';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
@@ -66,11 +69,11 @@ class RouteErrorBoundary extends Component<
   state = { hasError: false, error: null as Error | null };
 
   static getDerivedStateFromError(error: Error) {
-    return { hasError: true, error };
+    return { error };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error('[RouteErrorBoundary]', error.message, '\n', info.componentStack ?? '');
+    console.error('[RouteErrorBoundary]', error, info);
   }
 
   render() {
@@ -80,7 +83,7 @@ class RouteErrorBoundary extends Component<
           <div className="kuro-page-note">
             <h2 style={{ marginTop: 0 }}>Something went wrong</h2>
             <p style={{ color: 'var(--kuro-muted)' }}>
-              {this.state.error?.message ?? 'An unexpected error occurred.'}
+              {this.state.error?.message || 'An unexpected error occurred.'}
             </p>
             <button
               type="button"
@@ -105,25 +108,53 @@ function NotFound() {
         <p style={{ color: 'var(--kuro-muted)' }}>
           The page you're looking for doesn't exist.
         </p>
-            <a href="/anime" className="kuro-button kuro-button-primary">
-              Back to home
-            </a>
+        <a href="/anime" className="kuro-button kuro-button-primary">
+          Back to home
+        </a>
       </div>
     </div>
   );
 }
 
-function Shell() {
+function Shell({
+  commandPaletteOpen,
+  setCommandPaletteOpen,
+}: {
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+}) {
   return (
     <KuroShell>
       <RouteErrorBoundary>
         <Outlet />
       </RouteErrorBoundary>
+      {commandPaletteOpen && (
+        <CommandPalette onClose={() => setCommandPaletteOpen(false)} />
+      )}
     </KuroShell>
   );
 }
 
 export default function App() {
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const playerTheme = usePlayerStore((s) => s.playerTheme);
+
+  useCallback(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    document.body.setAttribute('data-player-theme', playerTheme);
+  }, [playerTheme]);
+
   return (
     <Routes>
       <Route
@@ -142,7 +173,7 @@ export default function App() {
           </PublicOnly>
         }
       />
-      <Route element={<Shell />}>
+      <Route element={<Shell commandPaletteOpen={commandPaletteOpen} setCommandPaletteOpen={setCommandPaletteOpen} />}>
         <Route path="/" element={<WelcomePage />} />
         <Route path="/anime" element={<HomePage />} />
         <Route path="/trending" element={<TrendingPage />} />
@@ -156,9 +187,9 @@ export default function App() {
         <Route path="/visual-search" element={<VisualSearchPage />} />
         <Route path="/stats" element={<StatsPage />} />
         <Route path="/trivia" element={<TriviaPage />} />
+        <Route path="/discovery" element={<DiscoveryFeedPage />} />
         <Route path="/anime/:anilistId" element={<AnimeDetailPage />} />
         <Route path="/watch/:anilistId/:episode" element={<WatchPage />} />
-
         <Route
           path="/history"
           element={
@@ -191,7 +222,6 @@ export default function App() {
             </RequireAuth>
           }
         />
-
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

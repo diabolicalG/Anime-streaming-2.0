@@ -57,6 +57,8 @@ router.post('/anime/recommendations/mood', animeController.getMoodRecommendation
 router.post('/anime/search/visual', animeController.visualSearch);
 router.get('/user/stats', authMiddleware, animeController.getUserStats);
 router.get('/user/watch-heatmap', authMiddleware, animeController.getWatchHeatmap);
+router.get('/user/notifications', authMiddleware, animeController.getUserNotifications);
+router.post('/user/notifications/:id/read', authMiddleware, animeController.markNotificationRead);
 router.get('/anime/trivia', animeController.getTrivia);
 
 // AniList integration (auth-gated)

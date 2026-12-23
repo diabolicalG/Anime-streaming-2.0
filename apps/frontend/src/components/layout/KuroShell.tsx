@@ -18,6 +18,7 @@ import { SearchAutocomplete } from './SearchAutocomplete';
 import { useIsCompact } from '../../hooks/useIsCompact';
 import { BottomNav } from '../ui/BottomNav';
 import type { TitleLanguage } from '../../store/useTitleLanguageStore';
+import { NotificationBell } from '../ui/NotificationBell';
 import { PageContainer } from '../ui/PageContainer';
 import { fetchAggregatorStatus, type AggregatorStatus } from '../../services/api';
 
@@ -128,24 +129,29 @@ export function KuroShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="kuro-app">
+      {/* Skip to main content link */}
+      <a href="#main-content" className="skip-to-main">
+        Skip to main content
+      </a>
       <header className="kuro-topbar">
-        <Link to="/anime" className="kuro-brand" aria-label="Home" />
+        <Link to="/anime" className="kuro-brand" aria-label="Anime Streaming Home" />
         {!isCompact ? (
           <>
-            <nav className="kuro-nav kuro-nav-desktop" aria-label="Primary">
+            <nav className="kuro-nav kuro-nav-desktop" aria-label="Primary navigation">
               {desktopNavItems.map(({ to, label, icon: Icon, end }) => (
                 <NavLink
                   key={to}
                   to={to}
                   end={end}
                   className={({ isActive }) => (isActive ? 'kuro-nav-link is-active' : 'kuro-nav-link')}
+                  aria-label={label}
                 >
                   <Icon size={16} strokeWidth={1.8} />
                   <span>{label}</span>
                 </NavLink>
               ))}
             </nav>
-            <form className="kuro-search" onSubmit={submitSearch}>
+            <form className="kuro-search" onSubmit={submitSearch} aria-label="Search anime">
               <SearchAutocomplete
                 onSelect={(anime) => navigate('/anime/' + anime.id)}
               />
@@ -172,6 +178,7 @@ export function KuroShell({ children }: { children: ReactNode }) {
               </NavLink>
               <NavLink to="/settings" className="kuro-icon-button" aria-label="Settings">
                 <Settings size={18} />
+              <NotificationBell />
               </NavLink>
               {user && (
                 <button
@@ -228,6 +235,7 @@ export function KuroShell({ children }: { children: ReactNode }) {
               </NavLink>
               <NavLink to="/settings" className="kuro-icon-button" aria-label="Settings">
                 <Settings size={18} />
+              <NotificationBell />
               </NavLink>
               {user && (
                 <button
@@ -245,7 +253,7 @@ export function KuroShell({ children }: { children: ReactNode }) {
           </>
         )}
       </header>
-      <main className="kuro-main">
+      <main className="kuro-main" id="main-content" tabIndex={-1}>
         <PageContainer>{children}</PageContainer>
       </main>
       {isCompact && <BottomNav />}
@@ -253,7 +261,7 @@ export function KuroShell({ children }: { children: ReactNode }) {
         <div className="kuro-menu-sheet" onClick={closeMenu}>
           <div className="kuro-menu-sheet__backdrop" onClick={(e) => e.stopPropagation()} />
           <div className="kuro-menu-sheet__panel" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="kuro-menu-sheet__close" onClick={closeMenu}>
+            <button type="button" className="kuro-menu-sheet__close" onClick={closeMenu} aria-label="Close menu">
               <X size={20} />
             </button>
             <div className="kuro-menu-sheet__sections">

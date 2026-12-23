@@ -1,4 +1,4 @@
-import { anilistService } from './anilist';
+import { anilistApi } from './anilist';
 
 export interface TriviaQuestion {
   question: string;
@@ -25,7 +25,7 @@ const DIFFICULTY_CONFIG = {
 export const triviaService: TriviaService = {
   async generateQuestions(count = 10, difficulty = 'medium'): Promise<TriviaQuestion[]> {
     const config = DIFFICULTY_CONFIG[difficulty];
-    const result = await anilistService.browse({
+    const result = await anilistApi.browse({
       sort: ['POPULARITY_DESC', 'SCORE_DESC'],
       perPage: config.perPage,
       page: 1,

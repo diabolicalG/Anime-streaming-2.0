@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { usePlayerStore } from '../store/usePlayerStore';
-import { externalLink } from '../lib/externalLink';
 
-type Preferences = { theme: string; autoPlayNext: boolean; skipIntro: boolean; subtitleLang: string; audioPreference: 'auto' | 'sub' | 'dub'; videoQuality: string };
+type Preferences = { theme: string; autoPlayNext: boolean; skipIntro: boolean; subtitleLang: string; audioPreference: 'auto' | 'sub' | 'dub'; videoQuality: string; anilistUserId?: string; anilistUsername?: string };
 
 export default function SettingsPage() {
   const user = useAuthStore((state) => state.user);

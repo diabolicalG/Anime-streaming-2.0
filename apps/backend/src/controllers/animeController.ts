@@ -1078,4 +1078,34 @@ export const animeController = {
       throw new AppError(500, 'TRIVIA_ERROR', error.message || 'Failed to generate trivia');
     }
   },
+
+  async getUserNotifications(req: Request, res: Response) {
+    const userId = req.user?.userId;
+    if (!userId) throw new AppError(401, 'UNAUTHORIZED', 'User not authenticated');
+    try {
+      const notifications = await prisma.notification.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+      res.json({ success: true, data: notifications });
+    } catch (error: any) {
+      throw new AppError(500, 'NOTIFICATIONS_ERROR', error.message || 'Failed to fetch notifications');
+    }
+  },
+
+  async markNotificationRead(req: Request, res: Response) {
+    const userId = req.user?.userId;
+    if (!userId) throw new AppError(401, 'UNAUTHORIZED', 'User not authenticated');
+    const { id } = req.params;
+    try {
+      await prisma.notification.update({
+        where: { id },
+        data: { read: true },
+      });
+      res.json({ success: true });
+    } catch (error: any) {
+      throw new AppError(500, 'NOTIFICATION_ERROR', error.message || 'Failed to mark notification read');
+    }
+  },
 };

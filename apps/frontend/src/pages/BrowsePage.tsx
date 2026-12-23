@@ -34,6 +34,9 @@ const SORT_OPTIONS = [
   { value: 'START_DATE', label: 'Oldest' },
 ];
 
+const COUNTRIES = ['JP', 'US', 'KR', 'CN', 'GB', 'FR', 'DE', 'IN', 'BR', 'MX'];
+const SOURCES = ['MANGA', 'LIGHT_NOVEL', 'VISUAL_NOVEL', 'VIDEO_GAME', 'OTHER', 'COMIC', 'WEB_COMIC'];
+
 function popularItemToMedia(item: PopularAnimeItem): AniListMedia {
   return {
     id: item.anilistId,

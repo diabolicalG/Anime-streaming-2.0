@@ -43,6 +43,7 @@ import { AudioModeToggle } from '../components/watch/AudioModeToggle';
 import { DubUnavailableNotice } from '../components/watch/DubUnavailableNotice';
 import { getDubUnavailable } from '../utils/sourceError';
 import type { StreamSource, AniListMedia } from '../types/streaming';
+import { usePrefetchSources } from '../hooks/usePrefetchSources';
 
 const VideoPlayer = lazy(() =>
   import('../components/player/VideoPlayer').then((module) => ({
@@ -248,6 +249,14 @@ export default function WatchPage() {
   const historySaveRef = useRef(history.save);
   historySaveRef.current = history.save;
 
+  const { prefetch } = usePrefetchSources(
+    anilistId ? Number(anilistId) : null,
+    epNum,
+    currentTimeRef.current,
+    durationRef.current,
+    0.8
+  );
+
   useEffect(() => {
     currentTimeRef.current = 0;
     durationRef.current = 0;
@@ -271,6 +280,12 @@ export default function WatchPage() {
         position: t,
         completed: t / d >= 0.9,
       });
+
+      // Smart prefetch: when near end, prefetch next episode sources
+      if (t / d >= 0.8 && prefetchedNextRef.current !== epNum + 1) {
+        prefetch(anilistId ? Number(anilistId) : 0, epNum + 1);
+        prefetchedNextRef.current = epNum + 1;
+      }
     }, 15000);
 
     return () => window.clearInterval(interval);

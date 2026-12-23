@@ -30,6 +30,8 @@ export interface UserPreferences {
   subtitleLang: string;
   audioPreference?: 'auto' | 'sub' | 'dub';
   videoQuality: string;
+  anilistUserId?: string | number;
+  anilistUsername?: string;
 }
 
 // AniList API response types

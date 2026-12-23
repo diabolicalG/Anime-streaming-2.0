@@ -10,6 +10,8 @@ interface AudioTrackInfo {
 
 export type SubtitleStyle = 'default' | 'large' | 'high-contrast';
 
+export type PlayerTheme = 'default' | 'midnight' | 'sakura' | 'neon' | 'retro' | 'forest';
+
 interface PlayerState {
   sources: StreamSource[];
   currentSource: StreamSource | null;
@@ -37,6 +39,7 @@ interface PlayerState {
   audioBoost: boolean;
   accentColor: string;
   theme: 'light' | 'dark' | 'system';
+  playerTheme: PlayerTheme;
   reducedMotion: boolean;
   highContrast: boolean;
   dyslexiaFont: boolean;
@@ -70,6 +73,7 @@ interface PlayerState {
   setAudioBoost: (enabled: boolean) => void;
   setAccentColor: (color: string) => void;
   setTheme: (theme: 'light' | 'dark' | 'system') => void;
+  setPlayerTheme: (theme: PlayerTheme) => void;
   setReducedMotion: (enabled: boolean) => void;
   setHighContrast: (enabled: boolean) => void;
   setDyslexiaFont: (enabled: boolean) => void;
@@ -107,6 +111,7 @@ const initialState = {
   audioBoost: false,
   accentColor: '#6366f1',
   theme: 'system' as 'light' | 'dark' | 'system',
+  playerTheme: 'default' as PlayerTheme,
   reducedMotion: false,
   highContrast: false,
   dyslexiaFont: false,
@@ -163,6 +168,7 @@ export const usePlayerStore = create<PlayerState>()(
       setSubtitleOffset: (subtitleOffset) => set({ subtitleOffset }),
       setSubtitleStyle: (subtitleStyle) => set({ subtitleStyle }),
       setAudioTrack: (audioTrack) => set({ audioTrack }),
+      setPlayerTheme: (theme: PlayerTheme) => set({ playerTheme: theme }),
       setAutoSkipIntro: (enabled) => set({ autoSkipIntro: enabled }),
       setAutoSkipOutro: (enabled) => set({ autoSkipOutro: enabled }),
       setAutoNextDelay: (delay) => set({ autoNextDelay: delay }),
@@ -209,6 +215,7 @@ export const usePlayerStore = create<PlayerState>()(
         theaterMode: state.theaterMode,
         accentColor: state.accentColor,
         theme: state.theme,
+        playerTheme: state.playerTheme,
         reducedMotion: state.reducedMotion,
         highContrast: state.highContrast,
         dyslexiaFont: state.dyslexiaFont,
@@ -240,6 +247,8 @@ export const usePlayerStore = create<PlayerState>()(
           theaterMode: typeof p.theaterMode === 'boolean' ? p.theaterMode : current.theaterMode,
           accentColor: typeof p.accentColor === 'string' ? p.accentColor : current.accentColor,
           theme: p.theme ?? current.theme,
+          playerTheme:
+            (p.playerTheme as PlayerTheme | undefined) ?? current.playerTheme,
           reducedMotion: typeof p.reducedMotion === 'boolean' ? p.reducedMotion : current.reducedMotion,
           highContrast: typeof p.highContrast === 'boolean' ? p.highContrast : current.highContrast,
           dyslexiaFont: typeof p.dyslexiaFont === 'boolean' ? p.dyslexiaFont : current.dyslexiaFont,
