@@ -9,7 +9,6 @@ import { sign } from 'jsonwebtoken';
 import { errorHandler } from './middleware/errorHandler';
 import { authMiddleware, requireRole } from './middleware/auth';
 import { validate } from './middleware/validation';
-import { env } from './config/env';
 
 vi.mock('./config/prisma', () => ({
   prisma: {
@@ -46,7 +45,7 @@ const loginSchema = z.object({
 const passwordHash = bcrypt.hashSync('correctPassword123', 12);
 
 const adminUser = {
-  id: 'admin-1',
+  id: 'user-1',
   email: 'admin@example.com',
   username: 'admin',
   role: 'ADMIN' as const,
@@ -58,6 +57,8 @@ const regularUser = {
   username: 'user',
   role: 'USER' as const,
 };
+
+const JWT_SECRET = 'your-super-secret-jwt-key-min-32-chars-change-in-production';
 
 function buildApp(protectedHandler: (req: any, res: any) => void) {
   const app = express();
@@ -90,7 +91,7 @@ function request(server: http.Server, method: string, path: string, body?: unkno
 }
 
 function makeAccessToken(opts: { role?: string; expired?: boolean } = {}) {
-  return sign({ userId: 'user-1', email: 'test@example.com', role: opts.role ?? 'USER', type: 'access' }, env.JWT_SECRET, { expiresIn: opts.expired ? -1 : '15m' });
+  return sign({ userId: 'user-1', email: 'test@example.com', role: opts.role ?? 'USER', type: 'access' }, JWT_SECRET, { expiresIn: opts.expired ? -1 : '15m' });
 }
 
 describe('Authorization - Role Boundaries', () => {
@@ -105,6 +106,9 @@ describe('Authorization - Role Boundaries', () => {
   });
 
   it('allows ADMIN role to access admin-only endpoint', async () => {
+    const { prisma } = await import('./config/prisma');
+    (prisma as any).user.findUnique.mockResolvedValue(adminUser);
+
     server = buildApp((_req, res) => {
       res.json({ success: true, data: { message: 'admin access granted' } });
     }).listen(0);
@@ -118,6 +122,9 @@ describe('Authorization - Role Boundaries', () => {
   });
 
   it('denies USER role access to admin-only endpoint', async () => {
+    const { prisma } = await import('./config/prisma');
+    (prisma as any).user.findUnique.mockResolvedValue(regularUser);
+
     server = buildApp((_req, res) => {
       res.json({ success: true, data: { message: 'admin access granted' } });
     }).listen(0);
