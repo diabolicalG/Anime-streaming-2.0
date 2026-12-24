@@ -12,5 +12,13 @@ CREATE TABLE IF NOT EXISTS "ViewEvent" (
 -- CreateIndex
 CREATE INDEX IF NOT EXISTS "ViewEvent_animeId_viewedAt_idx" ON "ViewEvent"("animeId", "viewedAt");
 
--- AddForeignKey
-ALTER TABLE "ViewEvent" ADD CONSTRAINT "ViewEvent_animeId_fkey" FOREIGN KEY ("animeId") REFERENCES "Anime"("id") ON DELETE CASCADE;
+-- AddForeignKey (idempotent: skip if constraint already exists)
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ViewEvent_animeId_fkey'
+    ) THEN
+        ALTER TABLE "ViewEvent" ADD CONSTRAINT "ViewEvent_animeId_fkey" FOREIGN KEY ("animeId") REFERENCES "Anime"("id") ON DELETE CASCADE;
+    END IF;
+END $$;

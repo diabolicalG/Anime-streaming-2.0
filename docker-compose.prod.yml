@@ -20,10 +20,11 @@ services:
       - AGGREGATOR_URL=http://api-aggregator:8006
       - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS}
       - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS}
+      - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
     volumes: []
     ports: []
     expose: ["3000"]
-    command: ["node", "dist/index.js"]
+    command: ["sh", "-c", "npx concurrently -n be,sch \"node dist/index.js\" \"node dist/scheduler.js\""]
     depends_on:
       - anivexa
       - kuhi
@@ -87,6 +88,7 @@ services:
       - AGGREGATOR_SECRET_KEY=${AGGREGATOR_SECRET_KEY}
       - JWT_SECRET=${JWT_SECRET}
       - AGGREGATOR_SCHEMA=api_aggregator
+      - AGGREGATOR_DB_PASSWORD=${AGGREGATOR_DB_PASSWORD}
     restart: always
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/', timeout=3)"]
@@ -116,7 +118,8 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./apps/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./apps/frontend/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
     depends_on:
       - frontend
       - backend
