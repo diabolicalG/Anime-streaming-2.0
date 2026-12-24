@@ -29,6 +29,8 @@ import { useMobilePlayer } from '../../hooks/useMobilePlayer';
 
 interface VideoPlayerProps {
   source: StreamSource | null;
+  animeId?: number;
+  episode?: number;
   onReady?: (player: unknown) => void;
   onError?: (error: Error) => void;
   onEnded?: () => void;
@@ -56,6 +58,8 @@ const ICON_SIZE = 20;
 
 function VideoPlayerHls({
   source,
+  animeId,
+  episode,
   onReady,
   onError,
   onEnded,
@@ -688,9 +692,12 @@ function VideoPlayerHls({
       const videoEl = videoRef.current;
       if (!videoEl || !source) return;
 
+      // Only run skip detection once media has loaded enough to seek.
+      if (videoEl.readyState < 2) return;
+
       let cancelled = false;
       (async () => {
-        const result = await detectSkipTimes(videoEl, 0, 0, providerSkipTimes);
+        const result = await detectSkipTimes(videoEl, animeId ?? 0, episode ?? 0, providerSkipTimes);
         if (!cancelled && result) {
           setDetectedSkipTimes(result);
         }
@@ -700,7 +707,7 @@ function VideoPlayerHls({
         cancelled = true;
       };
     }
-  }, [source, providerSkipTimes]);
+  }, [source, providerSkipTimes, animeId, episode]);
 
   // Detect intro/outro windows and show skip button.
   useEffect(() => {

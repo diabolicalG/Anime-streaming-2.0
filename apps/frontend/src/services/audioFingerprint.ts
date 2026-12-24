@@ -82,7 +82,16 @@ export async function detectSkipTimes(
   // Audio fingerprinting
   try {
     const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const source = audioCtx.createMediaElementSource(video);
+    let source: MediaElementAudioSourceNode | null = null;
+    try {
+      source = audioCtx.createMediaElementSource(video);
+    } catch {
+      // Another MediaElementAudioSourceNode is already connected to this
+      // media element (e.g. from the player's audio boost). Cannot create a
+      // second one — skip audio fingerprinting gracefully.
+      audioCtx.close();
+      return null;
+    }
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 2048;
     source.connect(analyser);
@@ -142,6 +151,7 @@ export async function detectSkipTimes(
         detectedAt: Date.now(),
       };
       await storeSkipTimes(animeId, episode, times);
+      audioCtx.close();
       return times;
     }
 

@@ -334,7 +334,7 @@ export default function BrowsePage() {
               >
                 <option value="">Sort</option>
                 {SORT_OPTIONS.map((o) => (
-                  <option key={o.value}>{o.label}</option>
+                  <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
               </select>
             </div>

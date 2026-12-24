@@ -13,7 +13,7 @@ export default function DiscoveryFeedPage() {
   const [isMuted, setIsMuted] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
 
-  const { data, isLoading, isFetching, refetch } = useInfiniteQuery({
+  const { data, isLoading, isFetching, fetchNextPage } = useInfiniteQuery({
     queryKey: ['discovery-feed'],
     queryFn: async ({ pageParam = 1 }) => {
       const { data } = await api.get('/api/anime/browse', {
@@ -21,17 +21,17 @@ export default function DiscoveryFeedPage() {
       });
       return data.data?.media ?? [];
     },
-    getNextPageParam: (lastPage) => (lastPage.length > 0 ? (lastPage[0] as any).id + 1 : undefined),
+    getNextPageParam: (_lastPage, allPages) => allPages.length + 1,
     initialPageParam: 1,
   });
 
   const items: AniListMedia[] = data?.pages.flat() ?? [];
 
-  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, clientHeight, scrollHeight } = e.currentTarget;
     const nearBottom = scrollTop + clientHeight >= scrollHeight - window.innerHeight / 2;
     if (nearBottom && !isFetching) {
-      refetch();
+      void fetchNextPage();
     }
   };
 

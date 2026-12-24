@@ -47,6 +47,13 @@ async def run_health_sweep(registry, timeout_ms: int = 3000) -> list[dict]:
                 status_code = res.get("statusCode") or res.get("status", 0)
                 status = classify_health(status_code)
                 latency = res.get("latencyMs")
+                cb = registry.circuit_breakers.get(p["id"])
+                if status == "healthy":
+                    if cb is not None:
+                        cb.record_success(is_health_check=True)
+                else:
+                    if cb is not None:
+                        cb.record_failure(status=status_code)
                 await registry.update_health(p["id"], status, latency_ms=latency)
                 return {
                     "provider": p["id"],

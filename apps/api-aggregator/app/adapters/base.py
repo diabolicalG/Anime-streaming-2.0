@@ -108,12 +108,12 @@ class BaseAdapter(ABC):
             latency = (time.monotonic() - start) * 1000
             if resp["error"] is not None:
                 return {"status": "unhealthy", "latencyMs": latency, "statusCode": 0, "error": resp["error"]}
-            ok = resp["status"] < 500
+            ok = 200 <= resp["status"] < 400
             return {
                 "status": "healthy" if ok else "unhealthy",
                 "latencyMs": round(latency, 2),
                 "statusCode": resp["status"],
-                "error": None,
+                "error": None if ok else f"HTTP {resp['status']}",
             }
         except asyncio.CancelledError:
             raise

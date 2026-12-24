@@ -325,6 +325,8 @@ export default function AnimeDetailPage() {
               ) : (
                 <VideoPlayer
                   source={currentSource}
+                  animeId={id}
+                  episode={selectedEpisode}
                   onSourceExpired={handleSourceExpired}
                   onError={handlePlayerError}
                   onEnded={() => {

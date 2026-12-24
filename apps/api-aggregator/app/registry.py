@@ -386,6 +386,60 @@ class Registry:
             await s.commit()
             return True
 
+    # -- health updates ------------------------------------------------------
+
+    async def update_health(
+        self,
+        provider_id: str,
+        status: str,
+        latency_ms: int | float | None = None,
+        error: str | None = None,
+    ):
+        """Update provider health status, latency, and circuit-breaker state.
+
+        Persists to the Provider row and rehydrates the in-memory circuit
+        breaker so subsequent execution decisions reflect current health.
+        """
+        async with db.SessionLocal() as s:
+            p = await s.get(Provider, provider_id)
+            if not p:
+                return
+            p.health_status = status
+            p.latency_ms = int(latency_ms) if latency_ms is not None else None
+            p.last_checked = datetime.now(UTC)
+            if error:
+                p.consecutive_failures = (p.consecutive_failures or 0) + 1
+            else:
+                p.consecutive_failures = 0
+                p.circuit_state = "closed"
+                p.circuit_opened_at = None
+            await _audit(
+                s,
+                "provider.health_update",
+                None,
+                {"providerId": provider_id, "status": status, "latencyMs": latency_ms},
+            )
+            await s.commit()
+            await s.refresh(p)
+
+        # Rehydrate circuit breaker from persisted state.
+        cb = self._cb(provider_id)
+        cb.consecutive_failures = p.consecutive_failures or 0
+        cb.state = p.circuit_state or "closed"
+        cb.opened_at = None
+        cb.opened_at_wall = None
+        cb._probe_consumed = False
+        if p.circuit_state == "open" and p.circuit_opened_at is not None:
+            import calendar
+            import time as _time
+
+            wall = calendar.timegm(p.circuit_opened_at.timetuple())
+            elapsed = _time.time() - wall
+            if elapsed < cb.cooldown_seconds:
+                cb.state = "open"
+                cb.opened_at = _time.monotonic() - elapsed
+                cb.opened_at_wall = wall
+
     def _endpoint_to_record(self, e: Endpoint):
         return {
             "id": e.id,

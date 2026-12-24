@@ -325,6 +325,10 @@ class AggregationEngine:
             }
 
         merged_data, _ = self._merge(strategy, records, {winner.pid: winner}, path, [winner.pid])
+        # Include sources inside data only when there are actual merged fields
+        # and "sources" isn't already a provider-contributed field.
+        if "sources" not in merged_data and any(k != "_sources" for k in merged_data):
+            merged_data["sources"] = sources
         return {
             "data": merged_data,
             "sources": sources,
@@ -392,11 +396,15 @@ class AggregationEngine:
                 "errors": [{"provider": r.pid, "error": r.error or f"HTTP {r.status}"} for r in errors],
             }
 
-        merged_data, sources = self._merge(strategy, records, results, path, selected)
+        merged_data, src_list = self._merge(strategy, records, results, path, selected)
+        # Include sources inside data only when there are actual merged fields
+        # and "sources" isn't already a provider-contributed field.
+        if "sources" not in merged_data and any(k != "_sources" for k in merged_data):
+            merged_data["sources"] = src_list
         degraded = bool(failed_ids)
         return {
             "data": merged_data,
-            "sources": sources,
+            "sources": src_list,
             "aggregatedAt": _now(),
             "degraded": degraded,
             "errors": [{"provider": r.pid, "error": r.error or f"HTTP {r.status}"} for r in errors],

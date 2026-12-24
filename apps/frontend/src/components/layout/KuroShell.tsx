@@ -1,4 +1,4 @@
-import { ReactNode, FormEvent, useState, useEffect } from 'react';
+import { ReactNode, FormEvent, useState, useEffect, useRef } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Home,
@@ -76,7 +76,7 @@ export function KuroShell({ children }: { children: ReactNode }) {
   const isCompact = useIsCompact();
   const [menuOpen, setMenuOpen] = useState(false);
   const [aggStatus, setAggStatus] = useState<AggregatorStatus | null>(null);
-  const [aggPoll, setAggPoll] = useState<ReturnType<typeof setInterval> | null>(null);
+  const aggPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchAggStatus = async () => {
     try {
@@ -89,11 +89,11 @@ export function KuroShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     fetchAggStatus();
-    setAggPoll(setInterval(fetchAggStatus, 30000));
+    aggPollRef.current = setInterval(fetchAggStatus, 30000);
     return () => {
-      if (aggPoll) clearInterval(aggPoll);
+      if (aggPollRef.current) clearInterval(aggPollRef.current);
     };
-  }, [aggPoll]);
+  }, []);
 
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

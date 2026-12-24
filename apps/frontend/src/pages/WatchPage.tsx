@@ -597,6 +597,8 @@ export default function WatchPage() {
                 >
                   <VideoPlayer
                     source={currentSource}
+                    animeId={animeIdNum}
+                    episode={epNum}
                     onSourceExpired={() => {
                       setSources([]);
                       void refetch();
