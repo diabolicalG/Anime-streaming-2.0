@@ -407,7 +407,10 @@ class Registry:
             p.health_status = status
             p.latency_ms = int(latency_ms) if latency_ms is not None else None
             p.last_checked = datetime.now(UTC)
-            if error:
+            # Use status (not error truthiness) to determine success/failure.
+            # A status of "unhealthy" must always increment failures, even when
+            # no error string is provided (e.g. HTTP 500 with empty body).
+            if status != "healthy":
                 p.consecutive_failures = (p.consecutive_failures or 0) + 1
             else:
                 p.consecutive_failures = 0

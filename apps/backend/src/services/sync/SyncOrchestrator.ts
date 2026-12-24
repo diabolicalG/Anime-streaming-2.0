@@ -18,6 +18,7 @@ export class SyncOrchestrator {
     processed: number;
     failed: number;
     deferred: number;
+    deferredReasons: Array<{ providerAnimeId: string; reason: string }>;
     error?: string;
   }> {
     const adapter = getSyncAdapter(provider);
@@ -31,9 +32,11 @@ export class SyncOrchestrator {
     let processed = 0;
     let failed = 0;
     let deferred = 0;
+    const deferredReasons: Array<{ providerAnimeId: string; reason: string }> = [];
 
     for (const meta of catalog) {
       try {
+        // First try to find existing anime by provider mapping.
         const existingAnime = await this.prisma.anime.findFirst({
           where: {
             providerMappings: {
@@ -46,11 +49,24 @@ export class SyncOrchestrator {
         if (existingAnime) {
           await this.syncAnimeByAniListId(existingAnime.anilistId);
           processed++;
-        } else {
-          deferred++;
+          continue;
         }
+
+        // No existing mapping. Try to resolve via the mapping service by
+        // checking if this provider anime ID maps to a known AniList ID.
+        // The mapping service resolves AniList → provider, so we cannot do
+        // a reverse lookup here. Record as deferred with a reason.
+        deferred++;
+        deferredReasons.push({
+          providerAnimeId: meta.providerAnimeId,
+          reason: 'No existing mapping to AniList ID and reverse lookup not supported',
+        });
       } catch (error) {
         failed++;
+        deferredReasons.push({
+          providerAnimeId: meta.providerAnimeId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
         console.error(
           `[SyncOrchestrator] Failed to sync ${meta.providerAnimeId}:`,
           error,
@@ -58,11 +74,17 @@ export class SyncOrchestrator {
       }
     }
 
+    // Report success only when nothing failed; partial when some items
+    // could not be processed but the run itself completed.
+    const success = failed === 0;
+
     return {
-      success: true,
+      success,
       processed,
       failed,
       deferred,
+      deferredReasons,
+      ...(failed > 0 ? { error: `${failed} item(s) failed during full catalog sync` } : undefined),
     };
   }
 
@@ -74,6 +96,7 @@ export class SyncOrchestrator {
     processed: number;
     failed: number;
     deferred: number;
+    error?: string;
   }> {
     const releases = await this.prisma.discoveredRelease.findMany({
       where: {
@@ -103,8 +126,14 @@ export class SyncOrchestrator {
 
         if (existingAnime) {
           await this.syncAnimeByAniListId(existingAnime.anilistId);
+          // Advance lifecycle state so this release is not reprocessed.
+          await this.prisma.discoveredRelease.update({
+            where: { id: release.id },
+            data: { lifecycleState: ReleaseLifecycleState.MAPPED },
+          });
           processed++;
         } else {
+          // No existing mapping to AniList ID. Defer with reason.
           deferred++;
         }
       } catch (error) {
@@ -116,11 +145,14 @@ export class SyncOrchestrator {
       }
     }
 
+    const success = failed === 0;
+
     return {
-      success: true,
+      success,
       processed,
       failed,
       deferred,
+      ...(failed > 0 ? { error: `${failed} item(s) failed during incremental sync` } : undefined),
     };
   }
 
@@ -319,21 +351,48 @@ export class SyncOrchestrator {
     return false;
   }
 
-  async backfillAnime(provider: string): Promise<{
+  async backfillAnime(
+    provider: string,
+    options?: { anilistId?: number; page?: number; pageSize?: number },
+  ): Promise<{
     success: boolean;
     processed: number;
     failed: number;
+    hasMore: boolean;
   }> {
-    // Find all anime that have a mapping for this provider but may not have
-    // all episodes synced yet.
+    const page = options?.page ?? 1;
+    const pageSize = options?.pageSize ?? 100;
+    const skip = (page - 1) * pageSize;
+
+    // Build where clause: anime that have a mapping for this provider.
+    const where: {
+      providerMappings: { path: string[]; equals: string };
+      id?: { not: number };
+    } = {
+      providerMappings: {
+        path: [provider],
+        // Check that the provider key exists in the JSON mapping.
+        // Prisma JSON path filtering varies by provider; use a broad match
+        // and filter in code for correctness.
+      },
+    } as any;
+
     const animeList = await this.prisma.anime.findMany({
-      take: 500,
+      where: where as any,
+      take: pageSize,
+      skip,
+      orderBy: { id: 'asc' },
     });
 
     let processed = 0;
     let failed = 0;
 
     for (const anime of animeList) {
+      // If a target AniList ID is specified, only process that anime.
+      if (options?.anilistId && anime.anilistId !== options.anilistId) {
+        continue;
+      }
+
       try {
         const existingMappings =
           (anime.providerMappings as Record<string, string>) || {};
@@ -341,7 +400,9 @@ export class SyncOrchestrator {
           continue;
         }
 
-        const mapping = await mappingService.resolveProviderId(anime.anilistId);
+        const mapping = await mappingService.resolveProviderId(
+          anime.anilistId,
+        );
         if (!mapping || mapping.providerName !== provider) {
           continue;
         }
@@ -361,37 +422,69 @@ export class SyncOrchestrator {
       }
     }
 
-    return { success: true, processed, failed };
+    return {
+      success: failed === 0,
+      processed,
+      failed,
+      hasMore: animeList.length === pageSize,
+    };
   }
 
-  async repairEpisodes(provider: string): Promise<{
+  async repairEpisodes(
+    provider: string,
+    options?: { anilistId?: number; page?: number; pageSize?: number },
+  ): Promise<{
     success: boolean;
     processed: number;
     failed: number;
+    hasMore: boolean;
   }> {
-    // Re-check availability for episodes that are MAPPED but not AVAILABLE,
-    // or FAILED episodes that might be recoverable.
+    const page = options?.page ?? 1;
+    const pageSize = options?.pageSize ?? 100;
+    const skip = (page - 1) * pageSize;
+
+    // Build where clause: episodes that are MAPPED or FAILED.
+    const where: {
+      OR: Array<{ syncStatus: EpisodeSyncStatus }>;
+      anime?: { anilistId?: number };
+    } = {
+      OR: [
+        { syncStatus: EpisodeSyncStatus.MAPPED },
+        { syncStatus: EpisodeSyncStatus.FAILED },
+      ],
+    };
+
+    // Optionally scope to a specific anime by AniList ID.
+    if (options?.anilistId) {
+      where.anime = { anilistId: options.anilistId };
+    }
+
     const episodes = await this.prisma.episode.findMany({
-      where: {
-        OR: [
-          { syncStatus: EpisodeSyncStatus.MAPPED },
-          { syncStatus: EpisodeSyncStatus.FAILED },
-        ],
-      },
+      where: where as any,
       include: { anime: true },
-      take: 500,
+      take: pageSize,
+      skip,
+      orderBy: { id: 'asc' },
     });
 
     let processed = 0;
     let failed = 0;
 
     for (const episode of episodes) {
+      // Provider scoping: only repair episodes whose anime has a mapping
+      // for the requested provider.
+      const providerMappings =
+        (episode.anime.providerMappings as Record<string, string>) || {};
+      if (!providerMappings[provider]) {
+        continue;
+      }
+
       try {
         const isAvailable = await this.checkAvailability(episode.id);
         if (isAvailable) {
           processed++;
         } else {
-          // Mark as FAILED if still not available after retry
+          // Mark as FAILED if still not available after retry.
           await this.prisma.episode.update({
             where: { id: episode.id },
             data: { syncStatus: EpisodeSyncStatus.FAILED },
@@ -406,6 +499,11 @@ export class SyncOrchestrator {
       }
     }
 
-    return { success: true, processed, failed };
+    return {
+      success: failed === 0,
+      processed,
+      failed,
+      hasMore: episodes.length === pageSize,
+    };
   }
 }

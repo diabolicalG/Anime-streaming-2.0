@@ -41,6 +41,12 @@ jobs:
       - name: Install dependencies
         working-directory: ./apps/api-aggregator
         run: pip install -r requirements.txt
+      - name: Install Node dependencies (backend)
+        working-directory: ./apps/backend
+        run: npm ci
+      - name: Install Node dependencies (frontend)
+        working-directory: ./apps/frontend
+        run: npm ci
       - name: Lint (backend)
         working-directory: ./apps/backend
         run: npm run lint
@@ -89,7 +95,7 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run unit tests
         working-directory: ./apps/api-aggregator
-        run: python -m pytest tests/ -v --ignore=tests/test_stage5_coverage.py --ignore=tests/test_stage6_verification.py --ignore=tests/test_stage4_db_ops.py
+        run: python -m pytest tests/ -v
 
   integration-tests:
     name: Integration tests (aggregator)
@@ -124,6 +130,14 @@ jobs:
       - name: Install dependencies
         working-directory: ./apps/api-aggregator
         run: pip install -r requirements.txt
+      - name: Install Node dependencies (backend)
+        working-directory: ./apps/backend
+        run: npm ci
+      - name: Generate Prisma client and migrate (backend)
+        working-directory: ./apps/backend
+        run: |
+          npx prisma generate
+          npx prisma migrate deploy
       - name: Run integration tests
         working-directory: ./apps/api-aggregator
         run: python -m pytest tests/test_stage4_db_ops.py tests/test_stage5_auth.py tests/test_stage6_verification.py -v
@@ -133,13 +147,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build aggregator image
+      - name: Build aggregator image (production)
         working-directory: ./apps/api-aggregator
         run: docker build -t api-aggregator:test .
-      - name: Build backend image (dev)
-        run: docker build -f apps/backend/Dockerfile.dev -t anime-backend:test .
-      - name: Build frontend image (dev)
-        run: docker build -f apps/frontend/Dockerfile.dev -t anime-frontend:test .
+      - name: Build backend image (production)
+        run: docker build -f apps/backend/Dockerfile -t anime-backend:test .
+      - name: Build frontend image (production)
+        run: docker build -f apps/frontend/Dockerfile -t anime-frontend:test
+      - name: Validate production Compose configuration
+        run: docker compose -f docker-compose.prod.yml config --quiet
 
   e2e-smoke:
     name: End-to-end smoke test
@@ -175,6 +191,14 @@ jobs:
       - name: Install dependencies
         working-directory: ./apps/api-aggregator
         run: pip install -r requirements.txt
+      - name: Install Node dependencies (backend)
+        working-directory: ./apps/backend
+        run: npm ci
+      - name: Generate Prisma client and migrate (backend)
+        working-directory: ./apps/backend
+        run: |
+          npx prisma generate
+          npx prisma migrate deploy
       - name: Run E2E verification tests
         working-directory: ./apps/api-aggregator
         run: python -m pytest tests/test_stage6_verification.py -v

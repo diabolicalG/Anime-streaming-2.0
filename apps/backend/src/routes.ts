@@ -42,17 +42,20 @@ router.get('/auth/me', authMiddleware, authController.me);
 router.use('/user', userRoutes);
 
 // Anime routes (public)
+// Static routes first to prevent /anime/:id shadowing them.
 router.get('/anime/search', animeController.search);
 router.get('/anime/search/anilist', animeController.searchAnilist);
 router.get('/anime/seasonal', animeController.getSeasonal);
 router.get('/anime/browse', animeController.getBrowse);
+router.get('/anime/popular', animeController.getPopular);
+router.get('/anime/schedule', animeController.getSchedule);
+router.get('/anime/trivia', animeController.getTrivia);
+// Dynamic routes after static routes.
 router.get('/anime/:id', animeController.getAnimeInfo);
 router.get('/anime/anilist/:id', animeController.getAnilistDetail);
 router.get('/anime/anilist/:id/episodes/:episode/sources', animeController.getAnilistEpisodeSources);
 router.get('/anime/anilist/:id/recommendations', animeController.getRecommendations);
 router.get('/anime/anilist/:id/resolve', animeController.resolveProviderId);
-router.get('/anime/popular', animeController.getPopular);
-router.get('/anime/schedule', animeController.getSchedule);
 router.get('/anime/anilist/:id/characters', animeController.getCharacters);
 router.post('/anime/recommendations/mood', animeController.getMoodRecommendations);
 router.post('/anime/search/visual', animeController.visualSearch);
@@ -60,7 +63,6 @@ router.get('/user/stats', authMiddleware, animeController.getUserStats);
 router.get('/user/watch-heatmap', authMiddleware, animeController.getWatchHeatmap);
 router.get('/user/notifications', authMiddleware, animeController.getUserNotifications);
 router.post('/user/notifications/:id/read', authMiddleware, animeController.markNotificationRead);
-router.get('/anime/trivia', animeController.getTrivia);
 
 // AniList integration (auth-gated)
 router.get('/anilist/auth/url', authMiddleware, animeController.getAnilistAuthUrl);

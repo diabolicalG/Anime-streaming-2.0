@@ -8,12 +8,14 @@ from .adapters.base import get_adapter
 from .config import (
     AGGREGATOR_ACCEPTABLE_STATUSES,
     AGGREGATOR_DEFAULT_TIMEOUT_MS,
+    AGGREGATOR_MAX_CONCURRENT_PROVIDERS,
     AGGREGATOR_MAX_PROVIDERS,
     AGGREGATOR_MAX_TIMEOUT_MS,
-    AGGREGATOR_MAX_CONCURRENT_PROVIDERS,
     AGGREGATOR_MIN_TIMEOUT_MS,
     AGGREGATOR_PER_PROVIDER_CONCURRENCY,
     AGGREGATOR_REQUEST_DEADLINE_MS,
+    RATE_LIMIT_DEFAULT_RPM,
+    RATE_LIMIT_PROVIDER_RPM,
 )
 from .metrics import AGG_REQUESTS, CACHE_HITS, PROVIDER_LATENCY, PROVIDER_REQUESTS
 from .registry import Registry
@@ -147,6 +149,10 @@ class AggregationEngine:
             deadline_ms = int(deadline_ms)
         except (TypeError, ValueError):
             deadline_ms = AGGREGATOR_REQUEST_DEADLINE_MS
+        # Clamp to the same bounds as timeoutMs; reject non-positive values.
+        if deadline_ms <= 0:
+            raise ValueError(f"deadlineMs must be a positive integer, got {deadline_ms}")
+        deadline_ms = max(AGGREGATOR_MIN_TIMEOUT_MS, min(deadline_ms, AGGREGATOR_MAX_TIMEOUT_MS))
 
         provider_ids = req.get("providerIds")
         if not provider_ids:
@@ -258,9 +264,12 @@ class AggregationEngine:
         if strategy == "failover":
             # Sequential: one provider at a time in priority order.
             for pid in selected:
-                res = await self._call_provider(
-                    records[pid], path, params, method, headers, body, timeout_ms
-                )
+                sem = await self._provider_semaphore(pid)
+                async with sem:
+                    async with self._global_semaphore:
+                        res = await self._call_provider(
+                            records[pid], path, params, method, headers, body, timeout_ms
+                        )
                 attempts.append(res)
                 if res.is_acceptable(self.acceptable_statuses) and winner is None:
                     winner = res
@@ -269,11 +278,14 @@ class AggregationEngine:
             # first-success: concurrent fan-out, cancel remaining on first acceptable.
             tasks: dict[str, asyncio.Task] = {}
             for pid in selected:
-                tasks[pid] = asyncio.create_task(
-                    self._call_provider(
-                        records[pid], path, params, method, headers, body, timeout_ms
-                    )
-                )
+                async def _guarded_call(pid: str = pid) -> ProviderResult:
+                    sem = await self._provider_semaphore(pid)
+                    async with sem:
+                        async with self._global_semaphore:
+                            return await self._call_provider(
+                                records[pid], path, params, method, headers, body, timeout_ms
+                            )
+                tasks[pid] = asyncio.create_task(_guarded_call())
 
             try:
                 for coro in asyncio.as_completed(list(tasks.values())):
@@ -456,7 +468,8 @@ class AggregationEngine:
                 return ProviderResult(pid, 200, cached, None, 0.0, cached=True)
 
         if self.rate_limiter is not None:
-            if not await self.rate_limiter.allow(pid, 60):
+            rpm = RATE_LIMIT_PROVIDER_RPM.get(pid, RATE_LIMIT_DEFAULT_RPM)
+            if not await self.rate_limiter.allow(pid, rpm):
                 if self.cache is not None and is_leader:
                     await self.cache.complete_inflight(ck, None)
                 return ProviderResult(pid, 0, None, f"rate limited: {pid}", 0.0)

@@ -211,28 +211,46 @@ export class SyncWorker {
 
       let success = false;
       let error: string | undefined;
+      let itemsProcessed = 0;
+      let itemsDeferred = 0;
 
       try {
         switch (job.type) {
-          case SyncJobType.FULL_CATALOG:
-            await this.orchestrator.runFullCatalogSync(provider);
-            success = true;
+          case SyncJobType.FULL_CATALOG: {
+            const result = await this.orchestrator.runFullCatalogSync(provider);
+            success = result.success !== false;
+            itemsProcessed = result.processed ?? 0;
+            itemsDeferred = result.deferred ?? 0;
+            if (result.failed > 0 || result.deferred > 0) {
+              error = `${result.failed} failed, ${result.deferred} deferred`;
+            }
             break;
+          }
 
-          case SyncJobType.INCREMENTAL_EPISODES:
-            await this.orchestrator.processNewReleases(provider);
-            success = true;
+          case SyncJobType.INCREMENTAL_EPISODES: {
+            const result = await this.orchestrator.processNewReleases(provider);
+            success = result.success !== false;
+            itemsProcessed = result.processed ?? 0;
+            itemsDeferred = result.deferred ?? 0;
+            if (result.failed > 0 || result.deferred > 0) {
+              error = `${result.failed} failed, ${result.deferred} deferred`;
+            }
             break;
+          }
 
-          case SyncJobType.BACKFILL:
-            await this.orchestrator.backfillAnime(provider);
-            success = true;
+          case SyncJobType.BACKFILL: {
+            const result = await this.orchestrator.backfillAnime(provider);
+            success = result.success !== false;
+            itemsProcessed = result.processed ?? 0;
             break;
+          }
 
-          case SyncJobType.REPAIR:
-            await this.orchestrator.repairEpisodes(provider);
-            success = true;
+          case SyncJobType.REPAIR: {
+            const result = await this.orchestrator.repairEpisodes(provider);
+            success = result.success !== false;
+            itemsProcessed = result.processed ?? 0;
             break;
+          }
 
           default:
             success = false;
@@ -277,17 +295,22 @@ export class SyncWorker {
        * This prevents overwriting a state written by another process,
        * such as the watchdog.
        */
+      const finalStatus = !success
+        ? SyncJobStatus.FAILURE
+        : (itemsDeferred > 0 || (error && error.includes('failed')))
+          ? SyncJobStatus.PARTIAL
+          : SyncJobStatus.SUCCESS;
+
       const finalized = await this.prisma.syncJob.updateMany({
         where: {
           id: job.id,
           status: SyncJobStatus.RUNNING,
         },
         data: {
-          status: success
-            ? SyncJobStatus.SUCCESS
-            : SyncJobStatus.FAILURE,
+          status: finalStatus,
           finishedAt: new Date(),
           error: error ?? null,
+          itemsProcessed,
         },
       });
 

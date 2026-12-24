@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS "EpisodeReaction" (
 );
 
 -- CreateIndex
-CREATE INDEX IF NOT EXISTS "EpisodeReaction_userId_animeId_episodeNumber_key" ON "EpisodeReaction"("userId", "animeId", "episodeNumber");
+CREATE UNIQUE INDEX IF NOT EXISTS "EpisodeReaction_userId_animeId_episodeNumber_key" ON "EpisodeReaction"("userId", "animeId", "episodeNumber");
 
 -- CreateIndex
 CREATE INDEX IF NOT EXISTS "EpisodeReaction_animeId_episodeNumber_idx" ON "EpisodeReaction"("animeId", "episodeNumber");

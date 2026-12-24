@@ -1,5 +1,11 @@
 // Smart Auto-Skip: client-side audio fingerprinting to detect intro/outro
 // even when the provider doesn't supply skip timestamps.
+//
+// Uses the shared audio graph (audioGraph.ts) so it never creates a
+// duplicate MediaElementAudioSourceNode — the graph owns the single
+// source node for the media element's lifetime.
+
+import { getAudioGraph } from './audioGraph';
 
 const DB_NAME = 'kuro-skip-times';
 const STORE_NAME = 'skip_times';
@@ -56,6 +62,33 @@ async function storeSkipTimes(animeId: number, episode: number, times: DetectedS
   }
 }
 
+function waitForReadyState(video: HTMLVideoElement, target: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (video.readyState >= target) {
+      resolve();
+      return;
+    }
+    const handler = () => {
+      if (video.readyState >= target) {
+        video.removeEventListener('loadedmetadata', handler);
+        video.removeEventListener('loadeddata', handler);
+        video.removeEventListener('canplay', handler);
+        resolve();
+      }
+    };
+    video.addEventListener('loadedmetadata', handler, { once: true });
+    video.addEventListener('loadeddata', handler, { once: true });
+    video.addEventListener('canplay', handler, { once: true });
+    // Timeout guard: never wait forever.
+    setTimeout(() => {
+      video.removeEventListener('loadedmetadata', handler);
+      video.removeEventListener('loadeddata', handler);
+      video.removeEventListener('canplay', handler);
+      resolve();
+    }, 5000);
+  });
+}
+
 export async function detectSkipTimes(
   video: HTMLVideoElement,
   animeId: number,
@@ -79,32 +112,23 @@ export async function detectSkipTimes(
     return times;
   }
 
-  // Audio fingerprinting
+  // Wait for media readiness before attempting analysis.
+  await waitForReadyState(video, 2);
+
+  let originalTime = 0;
+  let restored = false;
+
   try {
-    const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    let source: MediaElementAudioSourceNode | null = null;
-    try {
-      source = audioCtx.createMediaElementSource(video);
-    } catch {
-      // Another MediaElementAudioSourceNode is already connected to this
-      // media element (e.g. from the player's audio boost). Cannot create a
-      // second one — skip audio fingerprinting gracefully.
-      audioCtx.close();
-      return null;
-    }
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 2048;
-    source.connect(analyser);
-    analyser.connect(audioCtx.destination);
+    // Use the shared audio graph — never create our own source node.
+    const { analyser } = getAudioGraph(video);
+
+    originalTime = video.currentTime;
+    video.currentTime = 0;
+    await new Promise((r) => setTimeout(r, 100));
 
     const windowSize = 5; // seconds per window
     const totalWindows = Math.min(24, Math.floor(120 / windowSize)); // analyze first 120s
     const fingerprints: SkipFingerprint = { windows: [], energy: [] };
-
-    // Seek to start and analyze
-    const originalTime = video.currentTime;
-    video.currentTime = 0;
-    await new Promise((r) => setTimeout(r, 100));
 
     for (let i = 0; i < totalWindows; i++) {
       const targetTime = i * windowSize;
@@ -139,34 +163,45 @@ export async function detectSkipTimes(
 
     // Restore original position
     video.currentTime = originalTime;
+    restored = true;
 
-    // Detect intro: look for a repeating pattern in the first 30s (6 windows)
-    // Intro music typically spans 30-90s and has consistent spectral features
+    // Detect intro: look for a transition point where spectral features change significantly
     const introEnd = detectIntroEnd(fingerprints, totalWindows);
 
-    if (introEnd > 5) {
+    if (introEnd > 0 && introEnd <= 120) {
       const times: DetectedSkipTimes = {
         intro: { start: 0, end: introEnd },
         confidence: 0.75,
         detectedAt: Date.now(),
       };
       await storeSkipTimes(animeId, episode, times);
-      audioCtx.close();
       return times;
     }
 
-    audioCtx.close();
+    // No reliable intro boundary found — return null (no fabricated timestamp).
     return null;
   } catch {
     return null;
+  } finally {
+    // Always restore playback position if we changed it.
+    if (!restored) {
+      try {
+        video.currentTime = originalTime;
+      } catch {
+        /* ignore */
+      }
+    }
+    // Note: we do NOT close the AudioContext here — it is owned by the shared graph
+    // and will be cleaned up when the media element is destroyed.
   }
 }
 
 function detectIntroEnd(fp: SkipFingerprint, totalWindows: number): number {
-  // Look for a transition point where spectral features change significantly
-  // Intro → content transition is usually a noticeable shift in centroid/energy
   const centroids = fp.windows;
   const energies = fp.energy;
+
+  // Need at least a few windows to make a determination.
+  if (centroids.length < 4) return 0;
 
   // Calculate average of first 3 windows (likely intro)
   const introAvgCentroid = (centroids[0] + centroids[1] + centroids[2]) / 3;
@@ -183,13 +218,9 @@ function detectIntroEnd(fp: SkipFingerprint, totalWindows: number): number {
     }
   }
 
-  // No clear transition found — check if the whole thing is similar (no intro)
-  const allSimilar = centroids.every((c, i) =>
-    i === 0 || Math.abs(c - centroids[0]) / (centroids[0] || 1) < 0.2
-  );
-  if (allSimilar) return 0; // No distinct intro
-
-  return 90; // Default: assume 90s intro
+  // No clear transition found — return 0 (no intro detected).
+  // Do NOT fabricate a 90-second default.
+  return 0;
 }
 
 export { getStoredSkipTimes, storeSkipTimes };

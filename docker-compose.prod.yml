@@ -20,11 +20,11 @@ services:
       - AGGREGATOR_URL=http://api-aggregator:8006
       - STREAM_PROXY_ALLOWED_HOSTS=${STREAM_PROXY_ALLOWED_HOSTS}
       - STREAM_PROXY_ALLOWED_REFERRER_HOSTS=${STREAM_PROXY_ALLOWED_REFERRER_HOSTS}
-      - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
+      - COOKIE_DOMAIN=${COOKIE_DOMAIN}
     volumes: []
     ports: []
     expose: ["3000"]
-    command: ["sh", "-c", "npx concurrently -n be,sch \"node dist/index.js\" \"node dist/scheduler.js\""]
+    command: ["sh", "-c", "npx prisma migrate deploy && npx concurrently -n be,sch \"node dist/index.js\" \"node dist/scheduler.js\""]
     depends_on:
       - anivexa
       - kuhi

@@ -1,9 +1,10 @@
 import socket
+import os
 import sys
 
 import pytest
 
-sys.path.insert(0, "/home/warren/Anime-streaming 2.0/apps/api-aggregator")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 
 def test_port_conflict_detection_raises():

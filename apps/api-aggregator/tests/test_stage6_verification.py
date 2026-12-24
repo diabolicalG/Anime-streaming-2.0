@@ -4,6 +4,7 @@ These tests exercise the actual system (HTTP layer via TestClient) rather than
 only mocked components, using controlled fake providers and database sessions.
 """
 import asyncio
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -739,7 +740,7 @@ def test_production_config_validation_fails_on_missing_secrets():
            "AGGREGATOR_ADMIN_PASSWORD": ""}
     code = "import main; print('imported ok')"
     r = subprocess.run([sys.executable, "-c", code],
-                       cwd="/home/warren/Anime-streaming 2.0/apps/api-aggregator",
+                       cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
                        env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode != 0
     assert "AGGREGATOR_ADMIN_PASSWORD" in (r.stderr + r.stdout)
@@ -761,7 +762,7 @@ def test_production_config_validation_passes_with_all_secrets():
            "AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK": ""}
     code = "from app.config import validate_config; validate_config(); print('config OK')"
     r = subprocess.run([sys.executable, "-c", code],
-                       cwd="/home/warren/Anime-streaming 2.0/apps/api-aggregator",
+                       cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
                        env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     assert "config OK" in r.stdout

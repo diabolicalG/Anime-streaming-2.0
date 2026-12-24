@@ -23,6 +23,7 @@ import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
 import { detectSkipTimes } from '../../services/audioFingerprint';
+import { getAudioGraph, destroyGraph } from '../../services/audioGraph';
 import { useHls } from './useHls';
 import { EmbedPlayer } from './EmbedPlayer';
 import { useMobilePlayer } from '../../hooks/useMobilePlayer';
@@ -624,53 +625,39 @@ function VideoPlayerHls({
   }, [sourceUrl, setPlaying]);
 
   // =========================================================================
-  // Audio Boost (Web Audio API)
+  // Audio Boost (Web Audio API) — uses shared audio graph.
+  // The graph owns the single MediaElementAudioSourceNode; we only adjust gain.
   // =========================================================================
 
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const gainNodeRef = useRef<GainNode | null>(null);
+  const graphRef = useRef<ReturnType<typeof getAudioGraph> | null>(null);
 
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl) return;
 
-    let ctx: AudioContext | null = null;
-    let gain: GainNode | null = null;
-    let source: MediaElementAudioSourceNode | null = null;
-
+    let graph: ReturnType<typeof getAudioGraph> | null = null;
     try {
-      ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      gain = ctx.createGain();
-      gain.gain.value = audioBoost ? 1.5 : 1.0;
-      source = ctx.createMediaElementSource(videoEl);
-      source.connect(gain);
-      gain.connect(ctx.destination);
+      graph = getAudioGraph(videoEl);
+      graphRef.current = graph;
+      graph.gain.gain.setValueAtTime(audioBoost ? 1.5 : 1.0, graph.ctx.currentTime);
     } catch {
       // Web Audio API not supported — fall back to native volume.
+      graphRef.current = null;
     }
 
-    audioCtxRef.current = ctx;
-    gainNodeRef.current = gain;
-
     return () => {
-      try {
-        source?.disconnect();
-        gain?.disconnect();
-        ctx?.close();
-      } catch {
-        /* ignore */
+      if (graph) {
+        destroyGraph(videoEl);
       }
-      audioCtxRef.current = null;
-      gainNodeRef.current = null;
+      graphRef.current = null;
     };
-  }, [audioBoost]);
+  }, []);
 
-  // Apply boost gain when toggled.
+  // Apply boost gain when toggled — no source node recreation.
   useEffect(() => {
-    const gain = gainNodeRef.current;
-    const ctx = audioCtxRef.current;
-    if (!gain || !ctx) return;
-    gain.gain.setValueAtTime(audioBoost ? 1.5 : 1.0, ctx.currentTime);
+    const graph = graphRef.current;
+    if (!graph) return;
+    graph.gain.gain.setValueAtTime(audioBoost ? 1.5 : 1.0, graph.ctx.currentTime);
   }, [audioBoost]);
 
   // =========================================================================

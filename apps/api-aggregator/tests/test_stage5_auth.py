@@ -5,6 +5,7 @@ role-based authorization boundaries, SSRF (private IPs, loopback, metadata,
 redirects, trusted allowlist), and production config validation.
 """
 import asyncio
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -529,7 +530,7 @@ def test_production_rejects_missing_admin_password():
            "AGGREGATOR_ADMIN_PASSWORD": ""}
     code = "import main; print('imported ok')"
     r = subprocess.run([sys.executable, "-c", code],
-                       cwd="/home/warren/Anime-streaming 2.0/apps/api-aggregator",
+                       cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
                        env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode != 0
     assert "AGGREGATOR_ADMIN_PASSWORD" in (r.stderr + r.stdout)
@@ -547,7 +548,7 @@ def test_production_rejects_wildcard_cors():
            "AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK": ""}
     code = "import main; print('imported ok')"
     r = subprocess.run([sys.executable, "-c", code],
-                       cwd="/home/warren/Anime-streaming 2.0/apps/api-aggregator",
+                       cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
                        env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode != 0
     assert "CORS_ALLOW_ORIGINS" in (r.stderr + r.stdout)

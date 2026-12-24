@@ -34,6 +34,7 @@ interface SyncSchedulerState {
   lastRun?: Date;
   nextRun?: Date;
   currentJobs: Record<string, string>;
+  inFlightJobs: Set<string>;
 }
 
 export class SyncScheduler {
@@ -53,6 +54,8 @@ export class SyncScheduler {
   private lockTokens = new Map<string, string>();
   private renewalInterval: NodeJS.Timeout | null = null;
   private activeProviderJobs = new Map<string, number>();
+  private inFlightJobs = new Set<string>();
+  private globalLockRenewalInterval: NodeJS.Timeout | null = null;
 
   constructor(prisma: PrismaClient) {
     this.prisma = prisma;
@@ -94,6 +97,7 @@ export class SyncScheduler {
 
     console.log('Starting SyncScheduler');
     this.startLockRenewal();
+    this.startGlobalLockRenewal();
     this.scheduleAllProviders();
     this.scheduleWatchdog();
   }
@@ -103,6 +107,19 @@ export class SyncScheduler {
 
     this.running = false;
     
+    // Stop global lock renewal
+    if (this.globalLockRenewalInterval) {
+      clearInterval(this.globalLockRenewalInterval);
+      this.globalLockRenewalInterval = null;
+    }
+
+    // Wait for in-flight jobs to complete (bounded grace period)
+    const graceMs = 30_000;
+    const deadline = Date.now() + graceMs;
+    while (this.inFlightJobs.size > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+
     for (const [key, timer] of this.timers) {
       clearTimeout(timer);
     }
@@ -177,22 +194,33 @@ export class SyncScheduler {
         return;
       }
 
+      this.inFlightJobs.add(job.id);
+
       try {
         await this.updateJobStatus(job.id, SyncJobStatus.RUNNING, { lockToken });
         
         const orchestrator = new SyncOrchestrator(this.prisma);
         const result = await orchestrator.runFullCatalogSync(providerId);
         
-        await this.finishJob(job.id, SyncJobStatus.SUCCESS, { 
+        // Report truthful outcomes: SUCCESS only when nothing failed.
+        // PARTIAL when some items failed or were deferred but the run completed.
+        let finalStatus: SyncJobStatus = SyncJobStatus.SUCCESS;
+        if (result.failed > 0 || result.deferred > 0) {
+          finalStatus = SyncJobStatus.PARTIAL;
+        }
+
+        await this.finishJob(job.id, finalStatus, { 
           lockToken, 
           provider: providerId,
-          itemsProcessed: result.processed,
-          processed: result.processed,
-          deferred: result.deferred,
+          itemsProcessed: result.processed ?? 0,
+          processed: result.processed ?? 0,
+          deferred: result.deferred ?? 0,
+          error: result.error,
         });
       } catch (e: any) {
         await this.finishJob(job.id, SyncJobStatus.FAILURE, { error: e.message, lockToken, provider: providerId });
       } finally {
+        this.inFlightJobs.delete(job.id);
         const current = this.activeProviderJobs.get(providerId) || 0;
         this.activeProviderJobs.set(providerId, Math.max(0, current - 1));
         this.scheduleNextFullCatalog(providerId);
@@ -244,22 +272,32 @@ export class SyncScheduler {
         return;
       }
 
+      this.inFlightJobs.add(job.id);
+
       try {
         await this.updateJobStatus(job.id, SyncJobStatus.RUNNING, { lockToken });
         
         const orchestrator = new SyncOrchestrator(this.prisma);
         const result = await orchestrator.processNewReleases(providerId);
         
-        await this.finishJob(job.id, SyncJobStatus.SUCCESS, { 
+        // Report truthful outcomes.
+        let finalStatus: SyncJobStatus = SyncJobStatus.SUCCESS;
+        if (result.failed > 0 || result.deferred > 0) {
+          finalStatus = SyncJobStatus.PARTIAL;
+        }
+
+        await this.finishJob(job.id, finalStatus, { 
           lockToken, 
           provider: providerId,
-          itemsProcessed: result.processed,
-          processed: result.processed,
-          deferred: result.deferred,
+          itemsProcessed: result.processed ?? 0,
+          processed: result.processed ?? 0,
+          deferred: result.deferred ?? 0,
+          error: result.error,
         });
       } catch (e: any) {
         await this.finishJob(job.id, SyncJobStatus.FAILURE, { error: e.message, lockToken, provider: providerId });
       } finally {
+        this.inFlightJobs.delete(job.id);
         const current = this.activeProviderJobs.get(providerId) || 0;
         this.activeProviderJobs.set(providerId, Math.max(0, current - 1));
         this.scheduleNextIncremental(providerId);
@@ -583,10 +621,31 @@ export class SyncScheduler {
             return 0
           end
         `;
-        await redis.eval(script, 1, key, token, String(this.config.lockTtlSeconds));
+        try {
+          await redis.eval(script, 1, key, token, String(this.config.lockTtlSeconds));
+        } catch (error) {
+          console.error(`Failed to renew provider lock for ${provider}:`, error);
+        }
       }
     }, this.config.lockRenewalIntervalSeconds * 1000);
-}
+  }
+
+  private async startGlobalLockRenewal(): Promise<void> {
+    this.globalLockRenewalInterval = setInterval(async () => {
+      const script = `
+        if redis.call("get", KEYS[1]) == ARGV[1] then
+          return redis.call("expire", KEYS[1], ARGV[2])
+        else
+          return 0
+        end
+      `;
+      try {
+        await redis.eval(script, 1, SYNC_SCHEDULER_LOCK_KEY, process.pid.toString(), String(this.config.lockTtlSeconds));
+      } catch (error) {
+        console.error('Failed to renew global scheduler lock:', error);
+      }
+    }, this.config.lockRenewalIntervalSeconds * 1000);
+  }
 
   private async scheduleNextRecurringRun(provider: string, type: string): Promise<void> {
     if (type === 'FULL_CATALOG') {
@@ -600,6 +659,7 @@ export class SyncScheduler {
     return {
       running: this.running,
       activeJobs: this.timers.size,
+      inFlightJobs: this.inFlightJobs.size,
       lockTokens: this.lockTokens.size,
     };
   }
