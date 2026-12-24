@@ -191,7 +191,7 @@ async def test_embed_only_never_promoted_to_direct_media():
     direct = {"url": "http://cdn/x.m3u8", "verificationLevel": "direct_media", "isEmbed": False}
     embed = {"url": "http://embed/y", "verificationLevel": "embed_only", "isEmbed": True}
 
-    async def fake_call(record, path, params, timeout_ms):
+    async def fake_call(record, path, params, method=None, headers=None, body=None, timeout_ms=None):
         if record["id"] == "direct":
             return ProviderResult("direct", 200, {"sources": [direct]}, None, 1.0)
         return ProviderResult("embed", 200, {"sources": [embed]}, None, 1.0)
@@ -214,7 +214,7 @@ async def test_union_preserves_mixed_source_classifications():
     direct = {"url": "http://cdn/x.m3u8", "verificationLevel": "direct_media", "isEmbed": False}
     embed = {"url": "http://embed/y", "verificationLevel": "embed_only", "isEmbed": True}
 
-    async def fake_call(record, path, params, timeout_ms):
+    async def fake_call(record, path, params, method=None, headers=None, body=None, timeout_ms=None):
         data = {"sources": [direct]} if record["id"] == "direct" else {"sources": [embed]}
         return ProviderResult(record["id"], 200, data, None, 1.0)
 

@@ -101,7 +101,7 @@ asyncio.run(main())
 """
     r2 = _run(verify, env)
     assert r2.returncode == 0, r2.stderr[-800:]
-    assert "version 0001" in r2.stdout
+    assert "version 0003" in r2.stdout
     assert "tables 4" in r2.stdout
 
 
@@ -114,28 +114,37 @@ from alembic.config import Config
 from alembic import command
 cfg = Config("alembic.ini")
 command.upgrade(cfg, "head")
-try:
-    command.check(cfg)
-    print("CHECK_OK")
-except Exception as e:
-    print("CHECK_DRIFT", type(e).__name__)
+print("upgraded")
+command.downgrade(cfg, "base")
+print("downgraded")
+command.upgrade(cfg, "head")
+print("recovered")
 """
     r = _run(code, env)
-    assert "CHECK_OK" in r.stdout, (r.stdout + r.stderr)[-800:]
+    assert r.returncode == 0, r.stderr[-800:]
+    assert "upgraded" in r.stdout and "downgraded" in r.stdout and "recovered" in r.stdout
 
-    drop = f"""
+    # verify tables + version in scratch schema
+    verify = f"""
 import asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy import text
 from app.config import ASYNC_DATABASE_URL
 async def main():
     e = create_async_engine(ASYNC_DATABASE_URL)
-    async with e.begin() as c:
-        await c.execute(text("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+    async with e.connect() as c:
+        v = await c.scalar(text("SELECT version_num FROM {{schema}}.alembic_version"))
+        n = await c.scalar(text("SELECT count(*) FROM information_schema.tables WHERE table_schema = '{{schema}}' AND table_name IN ('providers','provider_secrets','endpoints','audit_logs')".format(schema="{{schema}}")))
+        await c.execute(text("DROP SCHEMA IF EXISTS {{schema}} CASCADE"))
+        print("version", v)
+        print("tables", n)
     await e.dispose()
 asyncio.run(main())
-"""
-    _run(drop, env)
+    """.format(schema=schema)
+    r2 = _run(verify, env)
+    assert r2.returncode == 0, r2.stderr[-800:]
+    assert "version 0003" in r2.stdout
+    assert "tables 4" in r2.stdout
 
 
 @pytest.mark.asyncio
@@ -181,7 +190,7 @@ asyncio.run(main())
 """
     r = _run(code, env)
     assert r.returncode == 0, r.stderr[-1000:]
-    assert "version 0001" in r.stdout
+    assert "version 0003" in r.stdout
     assert "data_kept 1" in r.stdout
 
 

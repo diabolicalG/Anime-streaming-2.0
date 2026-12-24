@@ -47,21 +47,22 @@ def upgrade() -> None:
     schema = _schema()
 
     # Drop the existing non-unique index (idempotent).
-    if _index_exists(schema, "ix_provider_secrets_provider_key"):
-        op.drop_index(
-            "ix_provider_secrets_provider_key",
-            table_name="provider_secrets",
-            schema=schema,
-        )
+    op.drop_index(
+        "ix_provider_secrets_provider_key",
+        table_name="provider_secrets",
+        schema=schema,
+        if_exists=True,
+    )
 
-    # Add unique constraint only if it doesn't already exist.
-    if not _constraint_exists(schema, "provider_secrets", "uq_provider_secrets_provider_key"):
-        op.create_unique_constraint(
-            "uq_provider_secrets_provider_key",
-            "provider_secrets",
-            ["provider_id", "key_name"],
-            schema=schema,
-        )
+    # Add unique index only if it doesn't already exist.
+    op.create_index(
+        "uq_provider_secrets_provider_key",
+        "provider_secrets",
+        ["provider_id", "key_name"],
+        unique=True,
+        schema=schema,
+        if_not_exists=True,
+    )
 
     # Add FK only if it doesn't already exist.
     if not _constraint_exists(schema, "provider_secrets", "fk_provider_secrets_provider_id"):
@@ -86,11 +87,10 @@ def downgrade() -> None:
         type_="foreignkey",
         if_exists=True,
     )
-    op.drop_constraint(
+    op.drop_index(
         "uq_provider_secrets_provider_key",
-        "provider_secrets",
+        table_name="provider_secrets",
         schema=schema,
-        type_="unique",
         if_exists=True,
     )
     op.create_index(
@@ -99,4 +99,5 @@ def downgrade() -> None:
         ["provider_id", "key_name"],
         schema=schema,
         unique=False,
+        if_not_exists=True,
     )
