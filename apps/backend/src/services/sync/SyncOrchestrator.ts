@@ -214,6 +214,23 @@ export class SyncOrchestrator {
         continue;
       }
 
+      // Read existing episode to merge providerEpisodeIds instead of replacing
+      const existingEpisode = await this.prisma.episode.findUnique({
+        where: {
+          animeId_number: {
+            animeId,
+            number: ep.number,
+          },
+        },
+      });
+
+      const existingMappings =
+        (existingEpisode?.providerEpisodeIds as Record<string, string>) || {};
+      const mergedMappings = {
+        ...existingMappings,
+        [provider]: ep.providerEpisodeId,
+      };
+
       await this.prisma.episode.upsert({
         where: {
           animeId_number: {
@@ -222,9 +239,7 @@ export class SyncOrchestrator {
           },
         },
         update: {
-          providerEpisodeIds: {
-            [provider]: ep.providerEpisodeId,
-          },
+          providerEpisodeIds: mergedMappings,
           syncStatus: EpisodeSyncStatus.MAPPED,
         },
         create: {
@@ -233,9 +248,7 @@ export class SyncOrchestrator {
           title: ep.title,
           isFiller: ep.isFiller,
           airDate: ep.airDate,
-          providerEpisodeIds: {
-            [provider]: ep.providerEpisodeId,
-          },
+          providerEpisodeIds: mergedMappings,
           syncStatus: EpisodeSyncStatus.MAPPED,
         },
       });
@@ -248,7 +261,11 @@ export class SyncOrchestrator {
       include: { anime: true },
     });
 
-    if (!episode || episode.syncStatus === EpisodeSyncStatus.AVAILABLE) {
+    if (!episode) {
+      return false;
+    }
+
+    if (episode.syncStatus === EpisodeSyncStatus.AVAILABLE) {
       return true;
     }
 
@@ -300,5 +317,95 @@ export class SyncOrchestrator {
     }
 
     return false;
+  }
+
+  async backfillAnime(provider: string): Promise<{
+    success: boolean;
+    processed: number;
+    failed: number;
+  }> {
+    // Find all anime that have a mapping for this provider but may not have
+    // all episodes synced yet.
+    const animeList = await this.prisma.anime.findMany({
+      take: 500,
+    });
+
+    let processed = 0;
+    let failed = 0;
+
+    for (const anime of animeList) {
+      try {
+        const existingMappings =
+          (anime.providerMappings as Record<string, string>) || {};
+        if (!existingMappings[provider]) {
+          continue;
+        }
+
+        const mapping = await mappingService.resolveProviderId(anime.anilistId);
+        if (!mapping || mapping.providerName !== provider) {
+          continue;
+        }
+
+        await this.syncEpisodesForProvider(
+          anime.id,
+          provider,
+          mapping.providerId,
+        );
+        processed++;
+      } catch (error) {
+        failed++;
+        console.error(
+          `[SyncOrchestrator] Backfill failed for anime ${anime.id}:`,
+          error,
+        );
+      }
+    }
+
+    return { success: true, processed, failed };
+  }
+
+  async repairEpisodes(provider: string): Promise<{
+    success: boolean;
+    processed: number;
+    failed: number;
+  }> {
+    // Re-check availability for episodes that are MAPPED but not AVAILABLE,
+    // or FAILED episodes that might be recoverable.
+    const episodes = await this.prisma.episode.findMany({
+      where: {
+        OR: [
+          { syncStatus: EpisodeSyncStatus.MAPPED },
+          { syncStatus: EpisodeSyncStatus.FAILED },
+        ],
+      },
+      include: { anime: true },
+      take: 500,
+    });
+
+    let processed = 0;
+    let failed = 0;
+
+    for (const episode of episodes) {
+      try {
+        const isAvailable = await this.checkAvailability(episode.id);
+        if (isAvailable) {
+          processed++;
+        } else {
+          // Mark as FAILED if still not available after retry
+          await this.prisma.episode.update({
+            where: { id: episode.id },
+            data: { syncStatus: EpisodeSyncStatus.FAILED },
+          });
+        }
+      } catch (error) {
+        failed++;
+        console.error(
+          `[SyncOrchestrator] Repair failed for episode ${episode.id}:`,
+          error,
+        );
+      }
+    }
+
+    return { success: true, processed, failed };
   }
 }

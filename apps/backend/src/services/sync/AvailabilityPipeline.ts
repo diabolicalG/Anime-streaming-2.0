@@ -22,7 +22,9 @@ export class AvailabilityPipeline {
       include: { anime: true } 
     });
     
-    if (!episode || episode.syncStatus === 'AVAILABLE') return true;
+    if (!episode) return false;
+    
+    if (episode.syncStatus === 'AVAILABLE') return true;
 
     const providerMappings = episode.anime.providerMappings;
     if (!isPlainObject(providerMappings)) {

@@ -224,6 +224,16 @@ export class SyncWorker {
             success = true;
             break;
 
+          case SyncJobType.BACKFILL:
+            await this.orchestrator.backfillAnime(provider);
+            success = true;
+            break;
+
+          case SyncJobType.REPAIR:
+            await this.orchestrator.repairEpisodes(provider);
+            success = true;
+            break;
+
           default:
             success = false;
             error =

@@ -17,6 +17,7 @@ import {
 import { getProviderConfig, getSchedulerConfig } from '../../config/discovery';
 import { discoveryLogger, generateCorrelationId } from '../../utils/logger';
 import { Prisma } from '@prisma/client';
+import { SyncOrchestrator } from './SyncOrchestrator';
 
 interface SyncSchedulerConfig {
   fullCatalogIntervalHours: number;
@@ -51,6 +52,7 @@ export class SyncScheduler {
   private globalLockAcquired = false;
   private lockTokens = new Map<string, string>();
   private renewalInterval: NodeJS.Timeout | null = null;
+  private activeProviderJobs = new Map<string, number>();
 
   constructor(prisma: PrismaClient) {
     this.prisma = prisma;
@@ -161,8 +163,16 @@ export class SyncScheduler {
         return;
       }
 
+      const activeCount = this.activeProviderJobs.get(providerId) || 0;
+      if (activeCount >= this.config.maxConcurrentProviders) {
+        this.scheduleNextFullCatalog(providerId);
+        return;
+      }
+      this.activeProviderJobs.set(providerId, activeCount + 1);
+
       const lockToken = await this.acquireProviderLock(providerId);
       if (!lockToken) {
+        this.activeProviderJobs.set(providerId, activeCount);
         this.scheduleNextFullCatalog(providerId);
         return;
       }
@@ -170,28 +180,21 @@ export class SyncScheduler {
       try {
         await this.updateJobStatus(job.id, SyncJobStatus.RUNNING, { lockToken });
         
-        const adapter = getSyncAdapter(providerId);
-        const catalog = await adapter?.fetchFullCatalog?.() || [];
+        const orchestrator = new SyncOrchestrator(this.prisma);
+        const result = await orchestrator.runFullCatalogSync(providerId);
         
-        let processed = 0;
-        let deferred = 0;
-        
-        for (const meta of catalog) {
-          const existingAnime = await this.prisma.anime.findFirst({
-            where: { providerMappings: { path: [providerId], equals: meta.providerAnimeId } }
-          });
-          
-          if (existingAnime) {
-            processed++;
-          } else {
-            deferred++;
-          }
-        }
-        
-        await this.finishJob(job.id, SyncJobStatus.SUCCESS, { lockToken, provider: providerId, processed, deferred });
+        await this.finishJob(job.id, SyncJobStatus.SUCCESS, { 
+          lockToken, 
+          provider: providerId,
+          itemsProcessed: result.processed,
+          processed: result.processed,
+          deferred: result.deferred,
+        });
       } catch (e: any) {
-        await this.finishJob(job.id, SyncJobStatus.FAILURE, { error: e.message, lockToken });
+        await this.finishJob(job.id, SyncJobStatus.FAILURE, { error: e.message, lockToken, provider: providerId });
       } finally {
+        const current = this.activeProviderJobs.get(providerId) || 0;
+        this.activeProviderJobs.set(providerId, Math.max(0, current - 1));
         this.scheduleNextFullCatalog(providerId);
       }
     };
@@ -227,8 +230,16 @@ export class SyncScheduler {
         return;
       }
 
+      const activeCount = this.activeProviderJobs.get(providerId) || 0;
+      if (activeCount >= this.config.maxConcurrentProviders) {
+        this.scheduleNextIncremental(providerId);
+        return;
+      }
+      this.activeProviderJobs.set(providerId, activeCount + 1);
+
       const lockToken = await this.acquireProviderLock(providerId);
       if (!lockToken) {
+        this.activeProviderJobs.set(providerId, activeCount);
         this.scheduleNextIncremental(providerId);
         return;
       }
@@ -236,22 +247,33 @@ export class SyncScheduler {
       try {
         await this.updateJobStatus(job.id, SyncJobStatus.RUNNING, { lockToken });
         
-        await this.finishJob(job.id, SyncJobStatus.SUCCESS, { lockToken, provider: providerId });
+        const orchestrator = new SyncOrchestrator(this.prisma);
+        const result = await orchestrator.processNewReleases(providerId);
+        
+        await this.finishJob(job.id, SyncJobStatus.SUCCESS, { 
+          lockToken, 
+          provider: providerId,
+          itemsProcessed: result.processed,
+          processed: result.processed,
+          deferred: result.deferred,
+        });
       } catch (e: any) {
         await this.finishJob(job.id, SyncJobStatus.FAILURE, { error: e.message, lockToken, provider: providerId });
       } finally {
+        const current = this.activeProviderJobs.get(providerId) || 0;
+        this.activeProviderJobs.set(providerId, Math.max(0, current - 1));
         this.scheduleNextIncremental(providerId);
       }
     };
 
-    const intervalMs = this.config.incrementalIntervalMinutes * 60 * 60 * 1000;
+    const intervalMs = this.config.incrementalIntervalMinutes * 60 * 1000;
     const timer = setTimeout(run, 1000);
     this.timers.set(`incremental-${providerId}`, timer);
   }
 
   private scheduleNextIncremental(providerId: string): void {
     if (!this.running) return;
-    const intervalMs = this.config.incrementalIntervalMinutes * 60 * 60 * 1000;
+    const intervalMs = this.config.incrementalIntervalMinutes * 60 * 1000;
     const timer = setTimeout(() => this.scheduleIncremental(providerId), intervalMs);
     this.timers.set(`incremental-${providerId}`, timer);
   }
@@ -551,7 +573,7 @@ export class SyncScheduler {
   }
 
   private async startLockRenewal(): Promise<void> {
-    setInterval(async () => {
+    this.renewalInterval = setInterval(async () => {
       for (const [provider, token] of this.lockTokens) {
         const key = `sync:lock:${provider}`;
         const script = `
@@ -561,10 +583,10 @@ export class SyncScheduler {
             return 0
           end
         `;
-        await redis.eval(script, 1, key, token, '3600');
+        await redis.eval(script, 1, key, token, String(this.config.lockTtlSeconds));
       }
-    }, 60_000);
-  }
+    }, this.config.lockRenewalIntervalSeconds * 1000);
+}
 
   private async scheduleNextRecurringRun(provider: string, type: string): Promise<void> {
     if (type === 'FULL_CATALOG') {
