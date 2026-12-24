@@ -18,11 +18,14 @@ type AudioGraph = {
 // One graph per media element, keyed by the element itself.
 const graphs = new WeakMap<HTMLVideoElement, AudioGraph>();
 
+// Track all created AudioContexts so we can resume them on user interaction.
+const audioContexts = new Set<AudioContext>();
+
 let pendingInit: Promise<void> | null = null;
 
 /**
  * Ensure the AudioContext is resumed (required after autoplay policy blocks).
- * Call once at application startup.
+ * Call once at application startup or on first user interaction.
  */
 export async function ensureAudioContext(): Promise<void> {
   if (pendingInit) return pendingInit;
@@ -33,7 +36,7 @@ export async function ensureAudioContext(): Promise<void> {
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    ctx.close();
+    // Keep the context alive so it can be reused; do NOT close it.
   })();
   return pendingInit;
 }
@@ -54,6 +57,18 @@ export function getAudioGraph(video: HTMLVideoElement): AudioGraph {
   }
 
   const ctx = new Ctx();
+  audioContexts.add(ctx);
+  // Resume the context so audio can flow. Browsers start contexts in
+  // "suspended" state until the user interacts with the page.
+  if (ctx.state === 'suspended') {
+    // Note: this may return a promise that rejects if not triggered by
+    // a user gesture. We catch and log but continue — the context will
+    // resume on the next user interaction.
+    void ctx.resume().catch(() => {
+      /* context will resume on next user gesture */
+    });
+  }
+
   const gain = ctx.createGain();
   gain.gain.value = 1.0;
 
@@ -140,5 +155,21 @@ export function destroyGraph(video: HTMLVideoElement): void {
   const graph = graphs.get(video);
   if (graph) {
     graph.destroy();
+  }
+}
+
+/**
+ * Resume any suspended audio contexts. Call this on user interaction
+ * (click/tap) to unblock audio playback under browser autoplay policies.
+ */
+export async function resumeAudio(): Promise<void> {
+  await ensureAudioContext();
+  // Also resume any existing contexts that may still be suspended.
+  for (const ctx of audioContexts) {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {
+        /* will resume on next gesture */
+      });
+    }
   }
 }

@@ -23,7 +23,7 @@ import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
 import { detectSkipTimes } from '../../services/audioFingerprint';
-import { getAudioGraph, destroyGraph } from '../../services/audioGraph';
+import { getAudioGraph, destroyGraph, resumeAudio } from '../../services/audioGraph';
 import { useHls } from './useHls';
 import { EmbedPlayer } from './EmbedPlayer';
 import { useMobilePlayer } from '../../hooks/useMobilePlayer';
@@ -846,6 +846,8 @@ function VideoPlayerHls({
       suppressNextVideoClickRef.current = false;
       return;
     }
+    // Resume audio context on user interaction (required by browser autoplay policy)
+    void resumeAudio();
     pokeControls();
     void togglePlay();
   }, [pokeControls, togglePlay]);
