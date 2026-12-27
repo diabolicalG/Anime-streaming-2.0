@@ -210,6 +210,34 @@ export default function HomePage() {
 
   // ---- NEW & COMPLETED (Issue 3/5) ----
   const [newTab, setNewTab] = useState<'new' | 'completed'>('new');
+  const [audioTab, setAudioTab] = useState<'all' | 'sub' | 'dub'>('all');
+
+  // ---- A-Z BROWSE ENHANCEMENT (Issue 6) ----
+  const [azLetter, setAzLetter] = useState<string | null>(null);
+  const [azMedia, setAzMedia] = useState<AniListMedia[]>([]);
+  const [azLoading, setAzLoading] = useState(false);
+
+  const fetchAzMedia = async (letter: string) => {
+    setAzLoading(true);
+    try {
+      const res = await anilistApi.search({ search: letter, page: 1, perPage: 12 });
+      setAzMedia(res.media ?? []);
+    } catch {
+      setAzMedia([]);
+    } finally {
+      setAzLoading(false);
+    }
+  };
+
+  const handleAzLetter = (letter: string) => {
+    if (azLetter === letter) {
+      setAzLetter(null);
+      setAzMedia([]);
+    } else {
+      setAzLetter(letter);
+      fetchAzMedia(letter);
+    }
+  };
   const newMedia = allMedia.slice(0, 8);
   const completedMedia = justCompleted.data?.media?.slice(0, 8) ?? [];
 
@@ -411,6 +439,18 @@ export default function HomePage() {
         ) : latestMedia.length > 0 ? (
           <section className="kuro-section" style={{ marginBottom: 28 }}>
             <SectionHead eyebrow="NEW" title="Latest Episodes">
+              <div className="kuro-tabs" style={{ marginBottom: 0 }}>
+                {(['all', 'sub', 'dub'] as const).map((audio) => (
+                  <button
+                    key={audio}
+                    type="button"
+                    className={audioTab === audio ? 'is-active' : ''}
+                    onClick={() => setAudioTab(audio)}
+                  >
+                    {audio.charAt(0).toUpperCase() + audio.slice(1)}
+                  </button>
+                ))}
+              </div>
               <a href="/seasonal" className="kuro-text-link" style={{ fontSize: 12 }}>
                 View all →
               </a>
@@ -532,12 +572,44 @@ export default function HomePage() {
           <SectionHead eyebrow="BROWSE" title="A-Z List" />
           <div className="kuro-az-strip">
             {LETTERS.map((letter) => (
-              <a key={letter} href={`/search?q=${letter}`} className="kuro-az-letter">
+              <button
+                key={letter}
+                type="button"
+                className={`kuro-az-letter${azLetter === letter ? ' is-active' : ''}`}
+                onClick={() => handleAzLetter(letter)}
+              >
                 {letter}
-              </a>
+              </button>
             ))}
           </div>
+          {azLetter && azMedia.length > 0 && (
+            <div className="kuro-page-container" style={{ marginTop: 20 }}>
+              <SectionHead eyebrow={`RESULTS FOR "${azLetter}"`} title={`Results (${azMedia.length})`} />
+              <div className="kuro-card-grid" style={{ gap: 8 }}>
+                {azMedia.map((media) => (
+                  <AnimeCard key={media.id} anime={media} compact />
+                ))}
+              </div>
+            </div>
+          )}
+          {azLoading && azMedia.length === 0 && azLetter && (
+            <div className="kuro-page-note kuro-page-copy" style={{ textAlign: 'center', marginTop: 20 }}>
+              Loading…
+            </div>
+          )}
         </section>
+
+        {/* ===== ONGOING & POPULAR SERIES ===== */}
+        {eligible.length > 0 && (
+          <section className="kuro-section" style={{ marginBottom: 28 }}>
+            <SectionHead eyebrow="ONGOING" title="Ongoing Series" />
+            <div className="kuro-card-grid kuro-rail" style={{ gap: 8 }}>
+              {eligible.slice(0, 20).map((media) => (
+                <AnimeCard key={media.id} anime={media} compact />
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Footer minimal */}
         <footer className="kuro-footer" style={{ marginTop: 20 }}>

@@ -2169,6 +2169,18 @@
       font-weight: 600;
     }
 
+    .kuro-badge-hd {
+      background: rgba(99,102,241,0.1);
+      color: var(--kuro-accent);
+      border-color: rgba(99,102,241,.35);
+    }
+
+    .kuro-badge-season-final {
+      background: rgba(244,67,86,0.1);
+      color: #f44356;
+      border-color: rgba(244,67,86,.35);
+    }
+
     .kuro-detail-actions {
       display: flex;
       flex-direction: column;

@@ -106,17 +106,27 @@ export function EpisodeGrid({
       </div>
 
       <div className="kuro-episode-grid-mobile">
-        {visibleEpisodes.map((ep) => (
-          <button
-            key={ep}
-            type="button"
-            aria-pressed={selectedEpisode === ep}
-            className={`kuro-episode-card ${selectedEpisode === ep ? 'is-current' : ''}`}
-            onClick={() => handleEpisodeSelect(ep)}
-          >
-            <span className="kuro-episode-number">EP {ep}</span>
-          </button>
-        ))}
+        {visibleEpisodes.length > 0 ? (
+          visibleEpisodes.map((ep) => (
+            <button
+              key={ep}
+              type="button"
+              aria-pressed={selectedEpisode === ep}
+              className={`kuro-episode-card ${selectedEpisode === ep ? 'is-current' : ''}`}
+              onClick={() => handleEpisodeSelect(ep)}
+            >
+              <span className="kuro-episode-number">EP {ep}</span>
+              {ep === totalEpisodes && (
+                <span className="kuro-badge-season-final" aria-hidden="true">Season Final</span>
+              )}
+              <span className="kuro-badge-hd" aria-hidden="true">HD</span>
+            </button>
+          ))
+        ) : totalEpisodes > 0 ? (
+          <div className="kuro-page-note kuro-page-copy" style={{ textAlign: 'center', marginTop: 20 }}>
+            No episodes match your filters.
+          </div>
+        ) : null}
       </div>
     </div>
   );

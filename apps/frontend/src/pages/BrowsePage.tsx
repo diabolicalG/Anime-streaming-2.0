@@ -169,13 +169,16 @@ export default function BrowsePage() {
 
   return (
     <div className="kuro-container kuro-page">
-      <div className="kuro-page-head">
+        <div className="kuro-page-head">
         <div className="kuro-eyebrow">DISCOVER</div>
         <h1 className="kuro-page-title">Browse &amp; Discovery</h1>
         <p className="kuro-page-copy">
           Editorial lanes meet powerful filters. Active filters, loading grids,
           no-match recovery, and end-of-results share one visual grammar.
         </p>
+        <a href="/genres" className="kuro-button kuro-button-primary" style={{ display: 'inline-block', marginTop: 12 }}>
+          Browse by Genre
+        </a>
       </div>
 
       {/* Popular collection */}

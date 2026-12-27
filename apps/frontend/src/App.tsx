@@ -24,6 +24,8 @@ import HistoryPage from './pages/HistoryPage';
 import WatchlistPage from './pages/WatchlistPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
+import StatusPage from './pages/StatusPage';
+import GenresPage from './pages/GenresPage';
 import { CommandPalette } from './components/ui/CommandPalette';
 import { usePlayerStore } from './store/usePlayerStore';
 
@@ -222,6 +224,8 @@ export default function App() {
             </RequireAuth>
           }
         />
+        <Route path="/status" element={<StatusPage />} />
+        <Route path="/genres" element={<GenresPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
