@@ -30,7 +30,6 @@ export const rateLimiter = rateLimit({
   legacyHeaders: false,
   skip: (req) => isProgressSaveRequest(req),
   message: rateLimitMessage('Too many requests, please try again later'),
-  keyGenerator: (req) => req.ip || 'unknown',
 });
 
 /**
@@ -45,7 +44,9 @@ export const progressRateLimiter = rateLimit({
   legacyHeaders: false,
   message: rateLimitMessage('Too many progress saves, please try again later'),
   keyGenerator: (req) =>
-    (req as Request & { user?: { userId?: string } }).user?.userId || req.ip || 'unknown',
+    (req as Request & { user?: { userId?: string } }).user?.userId ||
+    (req as any).ip ||
+    'unknown',
 });
 
 export const strictRateLimiter = rateLimit({

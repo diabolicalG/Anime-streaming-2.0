@@ -1577,23 +1577,6 @@
     letter-spacing: .12em;
     text-transform: uppercase;
   }
-  .kuro-button {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 0 16px;
-    border: 1px solid var(--kuro-border);
-    border-radius: 11px;
-    color: #fff;
-    background: rgba(255,255,255,.05);
-    cursor: pointer;
-  }
-  .kuro-button:hover { background: rgba(255,255,255,.09); }
-  .kuro-button-primary { border-color: var(--kuro-accent); background: var(--kuro-accent); }
-  .kuro-button-primary:hover { background: var(--kuro-accent-2); border-color: var(--kuro-accent-2); }
-
   .kuro-auth {
     min-height: 100vh;
     display: grid;
@@ -2251,27 +2234,6 @@
     .kuro-facts-grid span { color: #fff; font-size: 12px; }
 
     .kuro-detail-tabs-section { padding: 0 14px 16px; }
-    .kuro-tabs {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 16px;
-      overflow-x: auto;
-      padding-bottom: 4px;
-    }
-    .kuro-tabs button {
-      flex: 0 0 auto;
-      padding: 8px 14px;
-      border: 1px solid var(--kuro-border);
-      border-radius: 999px;
-      background: transparent;
-      color: var(--kuro-muted);
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .kuro-tabs button:hover { color: #fff; border-color: var(--kuro-border-strong); }
-    .kuro-tabs button.is-active { color: #fff; background: rgba(155,108,255,.14); border-color: rgba(155,108,255,.4); }
 
     .kuro-episode-selectors {
       display: flex;
@@ -3751,4 +3713,31 @@ video:-webkit-full-screen::-webkit-media-text-track-container {
   .kuro-detail-hero { min-height: 240px; margin-bottom: 16px; }
   .kuro-detail-hero-content { padding: 16px; }
   .kuro-detail-hero-content h1 { font-size: clamp(24px, 6vw, 32px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kuro-hero-slides {
+    scroll-snap-type: none !important;
+    overflow-x: visible !important;
+    display: block !important;
+  }
+  .kuro-hero-slide {
+    flex: 0 0 100% !important;
+    width: 100% !important;
+  }
+  .kuro-hero-nav {
+    display: none !important;
+  }
+  .kuro-hero-dots {
+    display: none !important;
+  }
+  .kuro-hero {
+    min-height: auto !important;
+  }
+}
+
+/* Prevent horizontal overflow on all viewports */
+html, body {
+  overflow-x: hidden;
+  min-width: 320px;
 }

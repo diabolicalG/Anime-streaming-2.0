@@ -40,6 +40,11 @@ services:
           cpus: '0.5'
           memory: 512M
     restart: always
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
   anivexa:
     build:
@@ -47,6 +52,11 @@ services:
       dockerfile: docker/anivexa.Dockerfile
     expose: ["4000"]
     restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:4000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   kuhi:
     build:
@@ -54,6 +64,11 @@ services:
       dockerfile: docker/kuhi.Dockerfile
     expose: ["8000"]
     restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   miruro:
     build:
@@ -61,6 +76,11 @@ services:
       dockerfile: docker/miruro.Dockerfile
     expose: ["8001"]
     restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8001/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   moviebox:
     build:
@@ -68,6 +88,11 @@ services:
       dockerfile: docker/moviebox.Dockerfile
     expose: ["8002"]
     restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8002/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   shivra:
     build:
@@ -75,6 +100,11 @@ services:
       dockerfile: Dockerfile
     expose: ["8005"]
     restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8005/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   api-aggregator:
     build:
@@ -110,6 +140,11 @@ services:
           cpus: '0.5'
           memory: 256M
     restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   nginx:
     image: nginx:alpine

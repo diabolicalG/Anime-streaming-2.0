@@ -3,6 +3,7 @@ import { authController } from './controllers/authController';
 import { animeController } from './controllers/animeController';
 import { authMiddleware, requireRole } from './middleware/auth';
 import { auditMiddleware } from './middleware/audit';
+import { rateLimiter, strictRateLimiter } from './middleware/rateLimiter';
 import userRoutes from './routes/user';
 import commentRoutes from './routes/comments';
 import movieboxRoutes from './providers/moviebox/moviebox.routes';
@@ -31,12 +32,12 @@ router.use('/discovery', discoveryRoutes);
 // API aggregator visibility (optional internal consumer; auth-gated)
 router.use('/aggregator', authMiddleware, aggregatorRoutes);
 
-// Auth routes
-router.post('/auth/register', authController.register);
-router.post('/auth/login', authController.login);
-router.post('/auth/refresh', authController.refresh);
-router.post('/auth/logout', authController.logout);
-router.get('/auth/me', authMiddleware, authController.me);
+// Auth routes (rate-limited)
+router.post('/auth/register', strictRateLimiter, authController.register);
+router.post('/auth/login', strictRateLimiter, authController.login);
+router.post('/auth/refresh', rateLimiter, authController.refresh);
+router.post('/auth/logout', rateLimiter, authController.logout);
+router.get('/auth/me', rateLimiter, authMiddleware, authController.me);
 
 // User routes
 router.use('/user', userRoutes);
@@ -50,13 +51,14 @@ router.get('/anime/browse', animeController.getBrowse);
 router.get('/anime/popular', animeController.getPopular);
 router.get('/anime/schedule', animeController.getSchedule);
 router.get('/anime/trivia', animeController.getTrivia);
-// Dynamic routes after static routes.
-router.get('/anime/:id', animeController.getAnimeInfo);
+// AniList routes must come before /anime/:id to prevent shadowing
 router.get('/anime/anilist/:id', animeController.getAnilistDetail);
 router.get('/anime/anilist/:id/episodes/:episode/sources', animeController.getAnilistEpisodeSources);
 router.get('/anime/anilist/:id/recommendations', animeController.getRecommendations);
 router.get('/anime/anilist/:id/resolve', animeController.resolveProviderId);
 router.get('/anime/anilist/:id/characters', animeController.getCharacters);
+// Dynamic routes after static routes.
+router.get('/anime/:id', animeController.getAnimeInfo);
 router.post('/anime/recommendations/mood', animeController.getMoodRecommendations);
 router.post('/anime/search/visual', animeController.visualSearch);
 router.get('/user/stats', authMiddleware, animeController.getUserStats);

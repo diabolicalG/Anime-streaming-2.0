@@ -339,13 +339,18 @@ export const animeController = {
           select: { id: true },
         });
         if (dbAnime) {
-          await prisma.$transaction([
-            prisma.anime.update({
-              where: { id: dbAnime.id },
-              data: { viewCount: { increment: 1 } },
-            }),
-            prisma.viewEvent.create({ data: { animeId: dbAnime.id } }),
-          ]);
+          // Only track views for real users, not bots/crawlers
+          const ua = req.headers['user-agent'] || '';
+          const isBot = /bot|crawler|spider|crawl|slurp|bingbot|googlebot|facebookexternalhit/i.test(ua);
+          if (!isBot) {
+            await prisma.$transaction([
+              prisma.anime.update({
+                where: { id: dbAnime.id },
+                data: { viewCount: { increment: 1 } },
+              }),
+              prisma.viewEvent.create({ data: { animeId: dbAnime.id } }),
+            ]);
+          }
         }
       } catch {
         // View tracking must never block playback.
@@ -748,78 +753,78 @@ export const animeController = {
   },
 
   async getPopular(req: Request, res: Response) {
-    const windowSchema = z.enum(['day', 'week', 'month', 'all']);
-    const window = windowSchema.parse(req.query.window);
-    const page = z.coerce.number().int().positive().default(1).parse(req.query.page);
-    const perPage = z.coerce.number().int().min(1).max(100).default(20).parse(req.query.perPage);
-    const skip = (page - 1) * perPage;
+    try {
+      const windowSchema = z.enum(['day', 'week', 'month', 'all']);
+      const window = windowSchema.parse(req.query.window);
+      const page = z.coerce.number().int().positive().default(1).parse(req.query.page);
+      const perPage = z.coerce.number().int().min(1).max(100).default(20).parse(req.query.perPage);
+      const skip = (page - 1) * perPage;
 
-    let windowStart: Date | undefined;
-    if (window === 'day') windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    else if (window === 'week') windowStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    else if (window === 'month') windowStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      let windowStart: Date | undefined;
+      if (window === 'day') windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      else if (window === 'week') windowStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      else if (window === 'month') windowStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-    const where = windowStart ? { viewedAt: { gte: windowStart } } : {};
+      const where = windowStart ? { viewedAt: { gte: windowStart } } : {};
 
-    const viewCounts = await prisma.viewEvent.groupBy({
-      by: ['animeId'],
-      where,
-      _count: { id: true },
-      orderBy: { _count: { id: 'desc' } },
-      skip,
-      take: perPage,
-    });
+      const viewCounts = await prisma.viewEvent.groupBy({
+        by: ['animeId'],
+        where,
+        _count: { id: true },
+        orderBy: { _count: { id: 'desc' } },
+        skip,
+        take: perPage,
+      });
 
-    if (viewCounts.length === 0) {
+      if (viewCounts.length === 0) {
+        return res.json({
+          success: true,
+          data: { items: [], total: 0, page, perPage, totalPages: 0, window },
+        });
+      }
+
+      const animeIds = viewCounts.map(
+        (vc: { animeId: number; _count: { id: number } }) => vc.animeId,
+      );
+      const animes = await prisma.anime.findMany({
+        where: { id: { in: animeIds } },
+        select: { id: true, anilistId: true, title: true, image: true, viewCount: true },
+      });
+
+      const viewCountMap = new Map(
+        viewCounts.map((vc: { animeId: number; _count: { id: number } }) => [
+          vc.animeId,
+          vc._count.id,
+        ]),
+      );
+      const items = animes
+        .map(
+          (a: { id: number; viewCount?: number }) => ({
+            ...a,
+            viewCountInWindow: viewCountMap.get(a.id) ?? 0,
+          }),
+        )
+        .sort(
+          (
+            a: { viewCountInWindow?: number },
+            b: { viewCountInWindow?: number },
+          ) => (b.viewCountInWindow ?? 0) - (a.viewCountInWindow ?? 0),
+        );
+
+      const total = await prisma.viewEvent.count({ where });
+      const totalPages = Math.ceil(total / perPage);
+
       return res.json({
         success: true,
-        data: { items: [], total: 0, page, perPage, totalPages: 0, window },
+        data: { items, total, page, perPage, totalPages, window },
+      });
+    } catch (error) {
+      console.error('getPopular error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Failed to fetch popular anime' },
       });
     }
-
-    const animeIds = viewCounts.map(
-      (vc: { animeId: number; _count: { id: number } }) => vc.animeId,
-    );
-    const animes = await prisma.anime.findMany({
-      where: { id: { in: animeIds } },
-      select: { id: true, anilistId: true, title: true, image: true, viewCount: true },
-    });
-
-    const viewCountMap = new Map(
-      viewCounts.map((vc: { animeId: number; _count: { id: number } }) => [
-        vc.animeId,
-        vc._count.id,
-      ]),
-    );
-    const items = animes
-      .map(
-        (a: { id: number; viewCount?: number }) => ({
-          ...a,
-          viewCountInWindow: viewCountMap.get(a.id) ?? 0,
-        }),
-      )
-      .sort(
-        (
-          a: { viewCountInWindow?: number },
-          b: { viewCountInWindow?: number },
-        ) => (b.viewCountInWindow ?? 0) - (a.viewCountInWindow ?? 0),
-      );
-
-    const total = await prisma.viewEvent
-      .groupBy({ by: ['animeId'], where })
-      .then((rows: { animeId: number }[]) => rows.length);
-
-    res.json({
-      success: true,
-      data: {
-        items,
-        total,
-        page,
-        perPage,
-        totalPages: Math.ceil(total / perPage),
-        window,
-      },
-    });
   },
 
   async resolveProviderId(req: Request, res: Response) {

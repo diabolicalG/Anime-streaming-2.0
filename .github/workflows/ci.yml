@@ -18,6 +18,9 @@ env:
   AGGREGATOR_VIEWER_PASSWORD: test-viewer-password-012345
   CORS_ALLOW_ORIGINS: http://localhost:5173
   AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK: "0"
+  STREAM_PROXY_ALLOWED_HOSTS: playeng.animeapps.top
+  STREAM_PROXY_ALLOWED_REFERRER_HOSTS: playeng.animeapps.top
+  MIRURO_ENABLED: "true"
 
 jobs:
   lint-and-typecheck:

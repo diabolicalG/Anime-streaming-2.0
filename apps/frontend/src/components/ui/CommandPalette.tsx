@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AniListMedia } from '../../types/streaming';
-import { Input } from './Input';
 
 const COMMAND_ACTIONS = [
   { key: 'anime', label: 'Anime', description: 'Browse and watch anime' },
@@ -120,8 +119,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <div className="p-4">
-          <Input
+          <input
             ref={inputRef}
+            className="w-full bg-[var(--kuro-surface-2)] border border-[var(--kuro-border)] rounded-lg px-4 py-2 text-white placeholder:text-[var(--kuro-muted-2)] focus:outline-none focus:border-[var(--kuro-accent)]"
             placeholder="Search anime, episodes, or commands…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

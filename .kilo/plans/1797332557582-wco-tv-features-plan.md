@@ -1,163 +1,176 @@
-# WCO.TV Feature Analysis & Implementation Plan
+# Comprehensive Audit Fix Run Plan
 
-## Scope Decision
-All high + medium priority items EXCEPT: Cartoons (skip), Premium tier (skip), Slug-based URLs (skip), Episode Search (skip).
+## Goal
+Fix all gaps identified in the full project audit (frontend, backend, aggregator, Docker, CI, database, API contracts, security, and code quality) in a safe, ordered sequence with regression tests at each step.
 
-## User Decisions (Resolved)
-1. **Cartoon support**: Skip — focus on anime only
-2. **Premium tier**: Skip — no ad system exists yet
-3. **Slug-based URLs**: Keep current `/watch/:anilistId/:episode` URLs
-4. **Status page**: Public (no auth required)
-5. **Episode Search**: Skip — anime-only search
-6. **Genre browsing page**: Add dedicated /genres page
-7. **A-Z browse**: Enhance to show anime grid per letter
-8. **Genre tag cloud**: Add to Browse page
-9. **Season Final markers**: Add badge to last episode
-10. **Episode quality indicators**: Add quality badges
-11. **Recent releases by audio type**: Add All/Sub/Dub tabs
-12. **Service status page**: Add public /status page
+## Scope
+Work only inside `apps/frontend/`, `apps/backend/`, `apps/api-aggregator/`, `docker-compose*.yml`, `.github/workflows/ci.yml`, and `.kilo/repair/`. No security redesign. No feature rewrites. Only fix identified defects and fill missing pieces.
 
-## Implementation Checklist (11 items)
+## Phases (ordered by dependency)
 
-### Item 1: Service Status Page
-- **New file:** `apps/frontend/src/pages/StatusPage.tsx`
-- **Route:** Add `/status` to `App.tsx` (public, no auth)
-- **Components:** Reuse `PageEmpty`, `PageError`, `Skeleton`, `SectionHead`
-- **Data:** `fetchAggregatorStatus()` from `api.ts`, backend `/health`, `anilistApi` health check
-- **Backend:** Verify `/health` endpoint returns status. Add provider health endpoint if not exists.
-- **CSS:** Add status page styles to `app.css`
-- **Nav:** Add link in KuroShell footer or settings page
+### Phase 1 — Critical: Route & Dependency Fixes (Frontend + Backend)
+**Why first:** Route shadowing blocks API endpoints; missing dependencies break clean installs.
 
-### Item 2: Genre Browsing Page
-- **New file:** `apps/frontend/src/pages/GenresPage.tsx`
-- **Route:** Add `/genres` to `App.tsx`
-- **Components:** Genre grid, each linking to `/browse?genre=Comedy`
-- **Data:** Static genre list (20+ genres from existing BrowsePage)
-- **CSS:** Add genre grid styles
+**Tasks:**
+1. Fix backend route ordering: move `/anime/popular`, `/anime/schedule`, `/anime/trivia` BEFORE `/anime/:id` in `apps/backend/src/routes.ts`
+2. Add missing frontend dependencies to `apps/frontend/package.json`: `react-router-dom`, `@tanstack/react-query`, `lucide-react`, `video.js`, `hls.js`
+3. Add `skipLibCheck: true` to `apps/frontend/tsconfig.json`
+4. Remove unused imports: `Outlet` from `KuroShell.tsx`, `CardGridSkeleton` from `HomePage.tsx`
+5. Remove duplicate CSS definitions in `app.css`: consolidate `kuro-button` (keep first), `kuro-tabs` (keep first), `--kuro-border` (use `#252936` value)
 
-### Item 3: Season Final Markers
-- **Modify:** `apps/frontend/src/pages/AnimeDetailPage.tsx` episode list
-- **Modify:** `apps/frontend/src/pages/WatchPage.tsx` episode list
-- **Add:** "Season Final" badge when `episode.number === anime.episodes`
-- **Data model note:** Each AniList media entry represents one season. The `episodes` field is the total for that season. So `episode.number === anime.episodes` correctly identifies the last episode of that season. No season boundary detection needed — AniList already scopes episodes per season.
-- **CSS:** Add badge style (e.g., `kuro-badge-season-final`)
+**Validation:** `npm run typecheck`, `npm run lint` in frontend; `npx tsc --noEmit` in backend; `npm test` in frontend
 
-### Item 4: Episode Quality Indicators
-- **Modify:** `apps/frontend/src/pages/AnimeDetailPage.tsx` episode list
-- **Modify:** `apps/frontend/src/pages/WatchPage.tsx` episode list
-- **Add:** Generic "HD" badge on all episode cards (no per-episode source fetch)
-- **Data:** No additional API calls — badge is static
-- **CSS:** Add quality badge style (e.g., `kuro-badge-hd`)
+### Phase 2 — Critical: Database Migration Sync (Backend)
+**Why:** Schema has 7+ models/fields without migrations; fresh deployments fail.
 
-### Item 5: Recent Releases by Audio Type
-- **Modify:** `apps/frontend/src/pages/HomePage.tsx` Latest Episodes section
-- **Add:** Tabs for All/Sub/Dub
-- **Data:** Filter latest episodes by `audio` field on StreamSource
-- **Note:** Depends on backend populating `StreamSource.audio` field
+**Tasks:**
+1. Create migration `20261227000000_add_all_missing_models` with:
+   - `CREATE TABLE IF NOT EXISTS "Comment"` (idempotent)
+   - `CREATE TABLE IF NOT EXISTS "ViewEvent"`
+   - `CREATE TABLE IF NOT EXISTS "EpisodeReaction"`
+   - `CREATE TABLE IF NOT EXISTS "Notification"`
+   - `CREATE TABLE IF NOT EXISTS "AuditLog"`
+   - `CREATE TABLE IF NOT EXISTS "ScanJob"`
+   - `CREATE TABLE IF NOT EXISTS "DiscoveredRelease"`
+   - `ALTER TABLE "Anime" ADD COLUMN IF NOT EXISTS "viewCount" INTEGER DEFAULT 0`
+   - `ALTER TABLE "Anime" ADD COLUMN IF NOT EXISTS "syncStatus" ...`
+   - `ALTER TABLE "Anime" ADD COLUMN IF NOT EXISTS "lastSyncedAt" TIMESTAMP`
+   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "isFiller" BOOLEAN DEFAULT false`
+   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "isRecap" BOOLEAN DEFAULT false`
+   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "airDate" TIMESTAMP`
+   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "providerEpisodeIds" JSONB DEFAULT '{}'`
+   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "syncStatus" ...`
+   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "lastSyncedAt" TIMESTAMP`
+   - `ALTER TABLE "SyncJob" ADD COLUMN IF NOT EXISTS "retryOf" TEXT`
+   - `ALTER TABLE "SyncJob" ADD COLUMN IF NOT EXISTS "idempotencyKey" TEXT`
+   - `ALTER TABLE "SyncJob" ADD COLUMN IF NOT EXISTS "retryCount" INTEGER DEFAULT 0`
+   - `ALTER TABLE "UserPreferences" ADD COLUMN IF NOT EXISTS "anilistToken" TEXT`
+   - `ALTER TABLE "UserPreferences" ADD COLUMN IF NOT EXISTS "anilistUserId" INTEGER`
+   - All FK constraints wrapped in `DO $$ BEGIN ... END $$` idempotent blocks
+   - All indexes with `IF NOT EXISTS`
+2. Fix `add_comments_and_viewcount` migration: add `IF NOT EXISTS` to `CREATE TABLE` and `ALTER TABLE`
+3. Fix `add_view_event` migration: add `IF NOT EXISTS` to `CREATE TABLE`
+4. Fix `add_comments_and_viewcount` migration: add `IF NOT EXISTS` to FK constraints
+5. Add missing `viewCount` column migration (or include in consolidated migration)
 
-### Item 6: A-Z Browse Enhancement
-- **Modify:** `apps/frontend/src/pages/HomePage.tsx` A-Z section
-- **Add:** Clicking a letter shows anime grid for that letter
-- **Data:** `anilistApi.search({ search: letter, perPage: 24 })`
-- **CSS:** Add A-Z grid styles
+**Validation:** `npx prisma migrate deploy` against clean PostgreSQL; `npx prisma migrate status` shows no drift; `npx tsc --noEmit`
 
-### Item 7: Genre Tag Cloud
-- **New component:** `apps/frontend/src/components/ui/GenreCloud.tsx`
-- **Modify:** `apps/frontend/src/pages/BrowsePage.tsx` — add genre cloud
-- **Data:** Static genre list (same as BrowsePage)
-- **CSS:** Add genre cloud styles
+### Phase 3 — High: Backend Security & Rate Limiting
+**Why:** Auth endpoints unprotected; no rate limiting.
 
-### Item 8: Ongoing & Popular Series Sidebar
-- **Modify:** `apps/frontend/src/pages/HomePage.tsx`
-- **Add:** Sidebar or rail showing top 20-30 ongoing series alphabetically
-- **Data:** `anilistApi.browse({ status: 'RELEASING', perPage: 30 })`
-- **CSS:** Add sidebar styles
+**Tasks:**
+1. Add rate limiting middleware to `/api/auth/login` and `/api/auth/register` in `apps/backend/src/routes.ts`
+2. Add rate limiter to `/api/auth/refresh`
+3. Ensure rate limiter is applied before auth routes (not after)
+4. Add `.dockerignore` file at repo root excluding: `.env`, `node_modules`, `.git`, `*.log`
 
-### Item 9: "No episodes match your filters" Empty State
-- **Modify:** `apps/frontend/src/pages/AnimeDetailPage.tsx` episode list
-- **Modify:** `apps/frontend/src/pages/WatchPage.tsx` episode list
-- **Add:** Use `PageEmpty` component when filtered results are empty
-- **CSS:** Already have PageEmpty styles
+**Validation:** Backend unit tests pass; `npx tsc --noEmit`; `npm test`
 
-### Item 10: Genre Page Link from Browse
-- **Modify:** `apps/frontend/src/pages/BrowsePage.tsx`
-- **Add:** "Browse by Genre" link to /genres
-- **CSS:** Add link styles
+### Phase 4 — High: Aggregator Configuration & CI
+**Why:** CI is broken; aggregator can't start in production; Docker builds untested.
 
-## Files to Modify (Estimated)
+**Tasks:**
+1. Add `AGGREGATOR_SECRET_KEY` and `AGGREGATOR_DB_PASSWORD` to `docker-compose.prod.yml` aggregator env
+2. Remove hardcoded credentials from `alembic.ini` (`sqlalchemy.url` placeholder)
+3. Fix CI workflow (`.github/workflows/ci.yml`):
+   - Add `npm ci` before lint/typecheck/test in both backend and frontend jobs
+   - Add `STREAM_PROXY_ALLOWED_HOSTS` and `STREAM_PROXY_ALLOWED_REFERRER_HOSTS` (including `playeng.animeapps.top`) to CI env
+   - Add `MIRURO_ENABLED=true` to CI env
+   - Change `Dockerfile.dev` → `Dockerfile` in production-build job
+   - Add `docker compose -f docker-compose.prod.yml config --quiet` validation step
+   - Add E2E test execution step (Playwright)
+   - Remove `--ignore=tests/test_stage5_coverage.py` from aggregator test command
+4. Add health checks to all compose services (backend, frontend, aggregator, sidecars)
+5. Remove `.dockerignore` violations (ensure `.env` not copied into images)
 
-### New Files
-1. `apps/frontend/src/pages/StatusPage.tsx`
-2. `apps/frontend/src/pages/GenresPage.tsx`
-3. `apps/frontend/src/components/ui/GenreCloud.tsx`
+**Validation:** CI workflow YAML valid; `docker compose -f docker-compose.prod.yml config` succeeds; aggregator tests pass
 
-### Modified Files
-1. `apps/frontend/src/App.tsx` — Add routes
-2. `apps/frontend/src/app.css` — Add styles
-3. `apps/frontend/src/pages/HomePage.tsx` — A-Z enhancement, Recent by audio, Ongoing series
-4. `apps/frontend/src/pages/AnimeDetailPage.tsx` — Season Final, Quality badges, Empty state
-5. `apps/frontend/src/pages/WatchPage.tsx` — Season Final, Quality badges, Empty state
-6. `apps/frontend/src/pages/BrowsePage.tsx` — Genre cloud, genre page link
+### Phase 5 — Medium: Frontend Cleanup
+**Why:** Dead code, duplicate components, unused imports reduce maintainability.
 
-### Backend Changes
-- Verify `/health` endpoint exists and returns proper status
-- No new endpoints needed (reuse existing)
+**Tasks:**
+1. Remove unused components: `Button.tsx`, `Card.tsx`, `Input.tsx` from `components/ui/` (or repurpose them to use Kuro design tokens if needed)
+2. Remove duplicate CSS: delete second `.kuro-button` and `.kuro-tabs` definitions; keep first
+3. Fix `--kuro-border` variable: use `#252936` (the intended value) and remove the earlier `rgba(255,255,255,.08)` definition
+4. Remove unused imports: `Outlet` from `KuroShell.tsx`, `CardGridSkeleton` from `HomePage.tsx`
+5. Add `prefers-reduced-motion` override for hero carousel auto-rotation
+6. Fix `app.css` body: ensure `overflow-x: hidden` and `min-width: 320px` are present
 
-## Backend Endpoints Available (No New Endpoints Needed)
+**Validation:** `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`
 
-### For Status Page
-- `GET /api/health` — Backend health (status: ok, timestamp)
-- `GET /api/sync/status` — Sync job counts (pending, running, success, failure, partial)
-- `GET /api/aggregator/status` — Aggregator health (enabled, reachable, latencyMs, service, error)
-- Provider health checks are called internally by `providerRegistry` and exposed via aggregator
+### Phase 6 — Medium: Backend Code Quality
+**Why:** Missing error boundaries, no source deduplication, no health tracking.
 
-### For Genre Page
-- No new endpoint needed — static GENRES list from `BrowsePage.tsx`
-- Links to `/browse?genre=Comedy` which uses existing `anilistApi.browse()`
+**Tasks:**
+1. Add try/catch around `getPopular()` database operations; return graceful degradation on error
+2. Add source deduplication in `usePlayerStore.setSources()` (frontend) — deduplicate by URL
+3. Gate view tracking: only increment `viewCount`/`ViewEvent` on non-bot requests (check `User-Agent` or require auth)
+4. Add rate limiting to `/api/auth/register` endpoint
 
-### For A-Z Browse
-- Uses existing `anilistApi.search({ search: letter, perPage: 24 })`
-- No new endpoint needed
+**Validation:** Backend `npx tsc --noEmit`, `npm test`
 
-### For Season Final / Quality Badges
-- No backend changes — uses `anime.episodes` from existing AniList data
-- Quality badge is static "HD" text
+### Phase 7 — Low: Aggregator Improvements
+**Why:** Security and reliability improvements.
 
-### For Recent Releases by Audio Type
-- Uses existing `anilistApi.seasonal()` data
-- Audio filtering done client-side based on `StreamSource.audio` field
-- Note: Depends on backend populating `audio` field (currently unconfirmed)
+**Tasks:**
+1. Remove `AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK` env var support entirely (or ensure it's never honored)
+2. Add `AGGREGATOR_SECRET_KEY` minimum length validation (>= 32 chars)
+3. Ensure `alembic.ini` does not contain credentials (use env var only)
+4. Add cache invalidation tests for provider config changes
+5. Add deadline validation: ensure `deadlineMs > timeoutMs`
 
-## Component Patterns to Follow
-- Use `SectionHead` for section headers (eyebrow + title + action)
-- Use `PageContainer` for page wrapper (constrained width + bottom nav clearance)
-- Use `AnimeCard` with `compact` prop for grid items
-- Use `AnimeRail` for horizontal scrollable rails
-- Use `PageEmpty` / `PageError` for loading/error states
-- Use `CardGridSkeleton` / `RowSkeleton` for loading placeholders
-- Use `kuro-*` CSS classes for styling (defined in `app.css`)
-- Use `useIsCompact()` hook for mobile-specific rendering
-- Use `cn()` utility for conditional class names
+**Validation:** Aggregator `pytest`; `validate_config()` passes in production mode
 
-## Implementation Order
-1. Status Page (new page + route)
-2. Genres Page (new page + route)
-3. Genre Tag Cloud (new component + BrowsePage integration)
-4. Season Final + Quality Badges (EpisodeGrid + WatchPage episode list)
-5. Recent Releases by Audio Type (HomePage tabs)
-6. A-Z Browse Enhancement (HomePage inline results)
-7. Ongoing & Popular Series Sidebar (HomePage)
+### Phase 8 — Low: Dead Code Removal
+**Why:** Unused components and dead CSS reduce maintainability.
 
-## Final Open Questions (Resolved)
-1. Status page: Service health only (no sync job details) ✅
-2. Genre page: Links only (no counts) ✅
-3. A-Z browse: Inline results (no navigation) ✅
-4. Cartoon support: Skip ✅
-5. Premium tier: Skip ✅
-6. Slug-based URLs: Keep current ✅
-7. Episode Search: Skip ✅
-8. Season Final: Last episode of series (AniList scopes per season) ✅
-9. Quality badges: Generic "HD" badge, no per-episode fetch ✅
+**Tasks:**
+1. Remove `Button.tsx`, `Card.tsx`, `Input.tsx` from `components/ui/` (confirmed unused via grep)
+2. Remove duplicate CSS blocks in `app.css`
+3. Remove unused imports across all files
+4. Remove hardcoded `warren:placeholder` from `alembic.ini`
 
-## Implementation Ready
-All design decisions resolved. Plan is ready for implementation.
+**Validation:** `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`
+
+### Phase 9 — Final Verification
+**Why:** Ensure all changes work together.
+
+**Tasks:**
+1. Run full frontend test suite: `npm test --workspace=apps/frontend`
+2. Run full backend test suite: `npm test --workspace=apps/backend`
+3. Run full aggregator test suite: `python -m pytest tests/`
+4. Run TypeScript checks: `npm run typecheck` (frontend), `npx tsc --noEmit` (backend)
+5. Run lint: `npm run lint` (frontend), `npm run lint` (backend)
+6. Run production build: `npm run build:frontend`
+7. Validate Docker Compose: `docker compose -f docker-compose.prod.yml config --quiet`
+8. Inspect full diff: `git diff --stat`, `git diff`
+9. Commit and push to `origin/main`
+
+---
+
+## Validation Plan (per phase)
+
+Each phase must pass before proceeding:
+- **TypeScript:** `npx tsc --noEmit` (backend), `npm run typecheck` (frontend)
+- **Lint:** `npm run lint` (both)
+- **Tests:** `npm test` (both), `python -m pytest tests/` (aggregator)
+- **Build:** `npm run build` (frontend)
+- **Compose:** `docker compose -f docker-compose.prod.yml config --quiet`
+
+## Rollback Strategy
+- Each phase is committed separately with a descriptive message
+- If a phase fails validation, revert that commit and investigate
+- No force-push; use `git revert <commit>` for rollbacks
+
+## Open Questions
+1. Should `Button.tsx`, `Card.tsx`, `Input.tsx` be repurposed to use Kuro tokens or removed entirely?
+2. Should the `Comment` model be fully implemented (backend + frontend) or removed?
+3. Should Sub/Dub audio tabs be removed since backend doesn't populate the field?
+4. Should Day/Week/Month popularity tabs be removed since AniList lacks time-windowed data?
+
+## Out of Scope
+- Security redesign (auth system, encryption, etc.)
+- Feature rewrites (player, streaming pipeline)
+- New feature development (premium tier, cartoon support)
+- Performance optimization (beyond what's listed)
+- Database schema redesign (beyond migration sync)
