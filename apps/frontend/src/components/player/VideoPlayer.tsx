@@ -14,7 +14,6 @@ import {
   PictureInPicture2,
   Settings2,
   Check,
-  SkipForward,
   Camera,
   Volume2 as VolumeBoostIcon,
   Theater,
@@ -22,8 +21,7 @@ import {
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { StreamSource, SubtitleTrack } from '../../types/streaming';
-import { detectSkipTimes } from '../../services/audioFingerprint';
-import { getAudioGraph, destroyGraph, resumeAudio } from '../../services/audioGraph';
+import { getAudioGraph, destroyGraph, resumeAudio, incrementMountGeneration } from '../../services/audioGraph';
 import { useHls } from './useHls';
 import { EmbedPlayer } from './EmbedPlayer';
 import { useMobilePlayer } from '../../hooks/useMobilePlayer';
@@ -59,8 +57,6 @@ const ICON_SIZE = 20;
 
 function VideoPlayerHls({
   source,
-  animeId,
-  episode,
   onReady,
   onError,
   onEnded,
@@ -91,8 +87,6 @@ function VideoPlayerHls({
     subtitleOffset,
     subtitleStyle,
     audioTrack,
-    autoSkipIntro,
-    autoSkipOutro,
     audioBoost,
     theaterMode,
   } = usePlayerStore(
@@ -105,8 +99,6 @@ function VideoPlayerHls({
       subtitleOffset: state.subtitleOffset,
       subtitleStyle: state.subtitleStyle,
       audioTrack: state.audioTrack,
-      autoSkipIntro: state.autoSkipIntro,
-      autoSkipOutro: state.autoSkipOutro,
       audioBoost: state.audioBoost,
       theaterMode: state.theaterMode,
     }))
@@ -137,6 +129,7 @@ function VideoPlayerHls({
     audioTracks: manifestAudioTracks,
     setSubtitleTrack,
     setAudioTrack: setHlsAudioTrack,
+    nativeHls,
   } = useHls(videoRef.current, source?.url ?? null, {
     referrer: source?.referrer,
     headers: source?.headers,
@@ -630,119 +623,68 @@ function VideoPlayerHls({
   // =========================================================================
 
   const graphRef = useRef<ReturnType<typeof getAudioGraph> | null>(null);
+  const pendingBoostRef = useRef(false);
 
+  // StrictMode-safe mount generation tracking. On mount, increment the
+  // generation. On cleanup (StrictMode fake unmount), defer destruction
+  // via destroyGraph (which checks generation). Real unmount destroys.
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl) return;
+    incrementMountGeneration(videoEl);
 
-    let graph: ReturnType<typeof getAudioGraph> | null = null;
-    try {
-      graph = getAudioGraph(videoEl);
-      graphRef.current = graph;
-      graph.gain.gain.setValueAtTime(audioBoost ? 1.5 : 1.0, graph.ctx.currentTime);
-    } catch {
-      // Web Audio API not supported — fall back to native volume.
-      graphRef.current = null;
+    // If Boost was saved as on, mark pending so first user gesture
+    // creates the graph. Do NOT create graph on mount — audio plays natively.
+    if (audioBoost) {
+      pendingBoostRef.current = true;
     }
 
     return () => {
-      if (graph) {
-        destroyGraph(videoEl);
-      }
-      graphRef.current = null;
+      // Deferred destroy: if re-mount happens (StrictMode), the new mount
+      // increments generation and this destroy becomes a no-op.
+      destroyGraph(videoEl);
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Apply boost gain when toggled — no source node recreation.
+  // Audio Boost state changes. Graph is created lazily — only when Boost is
+  // turned on AND a user gesture occurs. With Boost off, audio plays natively
+  // through the <video> element; no Web Audio graph is involved.
   useEffect(() => {
     const graph = graphRef.current;
-    if (!graph) return;
+    if (!graph) {
+      // Graph not yet created. If Boost is on, mark pending so the first
+      // user gesture triggers graph creation.
+      if (audioBoost) {
+        pendingBoostRef.current = true;
+      } else {
+        // Boost turned off before graph was created — clear pending.
+        pendingBoostRef.current = false;
+      }
+      return;
+    }
+    // Graph exists — apply gain immediately.
+    // Turning Boost off sets gain to 1.0 (native volume).
     graph.gain.gain.setValueAtTime(audioBoost ? 1.5 : 1.0, graph.ctx.currentTime);
   }, [audioBoost]);
 
-  // =========================================================================
-  // Skip Intro/Outro (Smart + Manual)
-  // =========================================================================
-
-  const providerSkipTimes = source?.skipTimes;
-  const [detectedSkipTimes, setDetectedSkipTimes] = useState<{
-    intro?: { start: number; end: number };
-    outro?: { start: number; end: number };
-  } | null>(null);
-  const skipTimes = providerSkipTimes ?? detectedSkipTimes;
-  const [skipButtonVisible, setSkipButtonVisible] = useState(false);
-  const skipButtonTypeRef = useRef<'intro' | 'outro' | null>(null);
-
-  // Detect intro/outro via audio fingerprinting when provider doesn't supply skip times.
-  useEffect(() => {
-    if (!providerSkipTimes) {
-      const videoEl = videoRef.current;
-      if (!videoEl || !source) return;
-
-      // Only run skip detection once media has loaded enough to seek.
-      if (videoEl.readyState < 2) return;
-
-      let cancelled = false;
-      (async () => {
-        const result = await detectSkipTimes(videoEl, animeId ?? 0, episode ?? 0, providerSkipTimes);
-        if (!cancelled && result) {
-          setDetectedSkipTimes(result);
-        }
-      })();
-
-      return () => {
-        cancelled = true;
-      };
+  /**
+   * Apply pending boost on first user gesture. Creates the graph if needed.
+   * Called from play, video click, keyboard, and control bar handlers.
+   */
+  const applyPendingBoost = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !pendingBoostRef.current) return;
+    const graph = getAudioGraph(videoEl);
+    if (graph) {
+      graphRef.current = graph;
+      graph.gain.gain.setValueAtTime(1.5, graph.ctx.currentTime);
     }
-  }, [source, providerSkipTimes, animeId, episode]);
+    pendingBoostRef.current = false;
+  }, []);
 
-  // Detect intro/outro windows and show skip button.
-  useEffect(() => {
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-
-    const checkSkip = () => {
-      const ct = videoEl.currentTime;
-      let show = false;
-      let type: 'intro' | 'outro' | null = null;
-
-      if (autoSkipIntro && skipTimes?.intro) {
-        const { start, end } = skipTimes.intro;
-        if (ct >= start && ct < end) {
-          show = true;
-          type = 'intro';
-        }
-        // Auto-skip intro
-        if (ct >= start && ct < start + 2) {
-          videoEl.currentTime = end;
-          void videoEl.play().catch(() => {});
-        }
-      }
-      if (!show && autoSkipOutro && skipTimes?.outro) {
-        const { start, end } = skipTimes.outro;
-        if (ct >= start && ct < end) {
-          show = true;
-          type = 'outro';
-        }
-      }
-
-      setSkipButtonVisible(show);
-      skipButtonTypeRef.current = type;
-    };
-
-    videoEl.addEventListener('timeupdate', checkSkip);
-    return () => videoEl.removeEventListener('timeupdate', checkSkip);
-  }, [skipTimes, autoSkipIntro, autoSkipOutro]);
-
-  const handleSkipIntroOutro = useCallback(() => {
-    const videoEl = videoRef.current;
-    if (!videoEl || !skipButtonTypeRef.current || !skipTimes) return;
-    const type = skipButtonTypeRef.current;
-    const target = type === 'intro' ? skipTimes.intro?.end : skipTimes.outro?.end;
-    if (target === undefined) return;
-    videoEl.currentTime = target;
-    void videoEl.play().catch(() => {});
-  }, [skipTimes]);
+  // =========================================================================
+  // Skip Intro/Outro (Provider-sourced only)
+  // =========================================================================
 
   // =========================================================================
   // Screenshot capture
@@ -848,9 +790,10 @@ function VideoPlayerHls({
     }
     // Resume audio context on user interaction (required by browser autoplay policy)
     void resumeAudio();
+    void applyPendingBoost();
     pokeControls();
     void togglePlay();
-  }, [pokeControls, togglePlay]);
+  }, [pokeControls, togglePlay, applyPendingBoost]);
 
   // =========================================================================
   // Fullscreen / PiP
@@ -982,6 +925,8 @@ function VideoPlayerHls({
         case 'Space':
         case 'KeyK':
           event.preventDefault();
+          void resumeAudio();
+          void applyPendingBoost();
           void togglePlay();
           break;
         case 'ArrowLeft':
@@ -1040,10 +985,6 @@ function VideoPlayerHls({
           event.preventDefault();
           setPlaybackRate(Math.min(2, playbackRate + 0.25));
           break;
-        case 'ShiftEnter':
-          event.preventDefault();
-          void handleSkipIntroOutro();
-          break;
         case 'Escape':
           if (document.fullscreenElement) {
             void document.exitFullscreen().catch(() => {});
@@ -1065,7 +1006,7 @@ function VideoPlayerHls({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [togglePlay, seekBy, mobile.enterPip, toggleFullscreen, pokeControls, toggleTheaterMode, handleScreenshot, handleSkipIntroOutro, theaterMode, openMenu, setOpenMenu]);
+  }, [togglePlay, seekBy, mobile.enterPip, toggleFullscreen, pokeControls, toggleTheaterMode, handleScreenshot, theaterMode, openMenu, setOpenMenu]);
 
   // =========================================================================
   // Render
@@ -1125,30 +1066,14 @@ function VideoPlayerHls({
           data-testid="central-play-button"
           onClick={(e) => {
             e.stopPropagation();
+            void resumeAudio();
+            void applyPendingBoost();
             void play();
           }}
           aria-label="Play"
           className="kuro-video-central-play absolute left-1/2 top-1/2 z-30 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full shadow-2xl transition-transform"
         >
           <Play size={ICON_SIZE} fill="currentColor" />
-        </button>
-      )}
-
-      {/* Skip Intro/Outro button (floating, appears during intro/outro windows). */}
-      {skipButtonVisible && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            void handleSkipIntroOutro();
-          }}
-          aria-label={skipButtonTypeRef.current === 'intro' ? 'Skip Intro' : 'Skip Outro'}
-          className="kuro-video-skip-button absolute left-1/2 top-1/4 z-40 flex -translate-x-1/2 items-center gap-2 px-4 py-2 rounded-full bg-black/80 backdrop-blur-sm border border-white/20 text-white"
-        >
-          <SkipForward size={16} fill="currentColor" />
-          <span className="text-sm font-medium">
-            {skipButtonTypeRef.current === 'intro' ? 'Skip Intro' : 'Skip Outro'}
-          </span>
         </button>
       )}
 
@@ -1178,6 +1103,8 @@ function VideoPlayerHls({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              void resumeAudio();
+              void applyPendingBoost();
               void togglePlay();
             }}
             aria-label={isPlaying ? 'Pause' : 'Play'}
@@ -1495,18 +1422,22 @@ function VideoPlayerHls({
             <Theater size={ICON_SIZE} />
           </button>
 
-          {/* Audio boost. */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setAudioBoost(!audioBoost);
-            }}
-            aria-label={audioBoost ? 'Disable audio boost' : 'Audio boost'}
-            className={`kuro-video-control-button ${audioBoost ? 'is-active' : ''}`}
-          >
-            <VolumeBoostIcon size={ICON_SIZE} />
-          </button>
+          {/* Audio boost. Hidden on native HLS (iOS Safari) where Web Audio cannot wrap playback. */}
+          {!nativeHls && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void resumeAudio();
+                void applyPendingBoost();
+                setAudioBoost(!audioBoost);
+              }}
+              aria-label={audioBoost ? 'Disable audio boost' : 'Audio boost'}
+              className={`kuro-video-control-button ${audioBoost ? 'is-active' : ''}`}
+            >
+              <VolumeBoostIcon size={ICON_SIZE} />
+            </button>
+          )}
 
           {/* Screenshot. */}
           <button

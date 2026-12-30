@@ -1,204 +1,188 @@
-# Comprehensive Audit Fix Run Plan
+# Audio Fix Plan
 
 ## Goal
-Fix all gaps identified in the full project audit (frontend, backend, aggregator, Docker, CI, database, API contracts, security, and code quality) in a safe, ordered sequence with regression tests at each step.
+Fix video audio so it plays reliably in all scenarios, with Boost as an opt-in feature that never silences playback.
 
-## Scope
-Work only inside `apps/frontend/`, `apps/backend/`, `apps/api-aggregator/`, `docker-compose*.yml`, `.github/workflows/ci.yml`, and `.kilo/repair/`. No security redesign. No feature rewrites. Only fix identified defects and fill missing pieces.
+## Branch
+Create `fix/audio-playback` from `main` (do not work on main).
 
-## Phases (ordered by dependency)
+## Problems Confirmed
 
-### Phase 1 — Critical: Route & Dependency Fixes (Frontend + Backend)
-**Why first:** Route shadowing blocks API endpoints; missing dependencies break clean installs.
+### 1. Every video routed through Web Audio on mount
+**File:** `src/components/player/VideoPlayer.tsx` lines 634-654
+**Issue:** `useEffect` runs `getAudioGraph(videoEl)` on mount (empty deps `[]`), creating an AudioContext + MediaElementAudioSourceNode immediately. The context starts suspended (browser autoplay policy), so `ctx.resume()` is called but may fail silently. Audio is routed through the graph but never reaches speakers.
+**Effect:** Silent video until user clicks.
 
-**Tasks:**
-1. Fix backend route ordering: move `/anime/popular`, `/anime/schedule`, `/anime/trivia` BEFORE `/anime/:id` in `apps/backend/src/routes.ts`
-2. Add missing frontend dependencies to `apps/frontend/package.json`: `react-router-dom`, `@tanstack/react-query`, `lucide-react`, `video.js`, `hls.js`
-3. Add `skipLibCheck: true` to `apps/frontend/tsconfig.json`
-4. Remove unused imports: `Outlet` from `KuroShell.tsx`, `CardGridSkeleton` from `HomePage.tsx`
-5. Remove duplicate CSS definitions in `app.css`: consolidate `kuro-button` (keep first), `kuro-tabs` (keep first), `--kuro-border` (use `#252936` value)
+### 2. StrictMode double-mount failure
+**File:** `src/services/audioGraph.ts` lines 50-53, 101-128
+**Issue:** `destroyGraph` calls `ctx.close()` and deletes from WeakMap. In StrictMode, cleanup runs then re-mount runs. `getAudioGraph` checks `graphs.get(video)` — after destroy it's gone, so it creates a new context and calls `ctx.createMediaElementSource(video)` on the same element. This throws `InvalidStateError` because the element already has a source node (the old one was closed but the element still references it).
+**Effect:** Console error, audio graph fails to create, no audio.
 
-**Validation:** `npm run typecheck`, `npm run lint` in frontend; `npx tsc --noEmit` in backend; `npm test` in frontend
+### 3. Audio reaches ctx.destination twice
+**File:** `src/services/audioGraph.ts` lines 86-93
+**Issue:** Wiring connects `gain → destination` AND `analysisGain → analyser → destination`. The analyser passes audio through, so the signal goes to speakers twice — once via gain, once via analyser. This causes doubled volume / phase cancellation.
+**Effect:** Distorted or doubled audio.
 
-### Phase 2 — Critical: Database Migration Sync (Backend)
-**Why:** Schema has 7+ models/fields without migrations; fresh deployments fail.
+### 4. ensureAudioContext() creates untracked context
+**File:** `src/services/audioGraph.ts` lines 30-42
+**Issue:** Creates a new AudioContext, resumes it, never closes it, never tracks it in `audioContexts` Set. Orphaned context.
+**Effect:** Resource leak; extra suspended context.
 
-**Tasks:**
-1. Create migration `20261227000000_add_all_missing_models` with:
-   - `CREATE TABLE IF NOT EXISTS "Comment"` (idempotent)
-   - `CREATE TABLE IF NOT EXISTS "ViewEvent"`
-   - `CREATE TABLE IF NOT EXISTS "EpisodeReaction"`
-   - `CREATE TABLE IF NOT EXISTS "Notification"`
-   - `CREATE TABLE IF NOT EXISTS "AuditLog"`
-   - `CREATE TABLE IF NOT EXISTS "ScanJob"`
-   - `CREATE TABLE IF NOT EXISTS "DiscoveredRelease"`
-   - `ALTER TABLE "Anime" ADD COLUMN IF NOT EXISTS "viewCount" INTEGER DEFAULT 0`
-   - `ALTER TABLE "Anime" ADD COLUMN IF NOT EXISTS "syncStatus" ...`
-   - `ALTER TABLE "Anime" ADD COLUMN IF NOT EXISTS "lastSyncedAt" TIMESTAMP`
-   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "isFiller" BOOLEAN DEFAULT false`
-   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "isRecap" BOOLEAN DEFAULT false`
-   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "airDate" TIMESTAMP`
-   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "providerEpisodeIds" JSONB DEFAULT '{}'`
-   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "syncStatus" ...`
-   - `ALTER TABLE "Episode" ADD COLUMN IF NOT EXISTS "lastSyncedAt" TIMESTAMP`
-   - `ALTER TABLE "SyncJob" ADD COLUMN IF NOT EXISTS "retryOf" TEXT`
-   - `ALTER TABLE "SyncJob" ADD COLUMN IF NOT EXISTS "idempotencyKey" TEXT`
-   - `ALTER TABLE "SyncJob" ADD COLUMN IF NOT EXISTS "retryCount" INTEGER DEFAULT 0`
-   - `ALTER TABLE "UserPreferences" ADD COLUMN IF NOT EXISTS "anilistToken" TEXT`
-   - `ALTER TABLE "UserPreferences" ADD COLUMN IF NOT EXISTS "anilistUserId" INTEGER`
-   - All FK constraints wrapped in `DO $$ BEGIN ... END $$` idempotent blocks
-   - All indexes with `IF NOT EXISTS`
-2. Fix `add_comments_and_viewcount` migration: add `IF NOT EXISTS` to `CREATE TABLE` and `ALTER TABLE`
-3. Fix `add_view_event` migration: add `IF NOT EXISTS` to `CREATE TABLE`
-4. Fix `add_comments_and_viewcount` migration: add `IF NOT EXISTS` to FK constraints
-5. Add missing `viewCount` column migration (or include in consolidated migration)
+### 5. Client-side intro/outro detection seeks during playback
+**File:** `src/services/audioFingerprint.ts` (entire file)
+**Issue:** `detectSkipTimes` seeks the video to 0, then to 5s, 10s, etc. while playback may be in progress. Uses `getAudioGraph` which creates the graph. Seeks during playback cause jarring UX.
+**Effect:** Playback interruption, audio glitches during seeking.
 
-**Validation:** `npx prisma migrate deploy` against clean PostgreSQL; `npx prisma migrate status` shows no drift; `npx tsc --noEmit`
+### 6. useHls native HLS (iOS Safari) may silence with Boost
+**File:** `src/components/player/useHls.ts` lines 144-145, 327-333
+**Issue:** On iOS Safari, `nativeHls` is true and video plays natively (no hls.js). If Boost is enabled, `createMediaElementSource` routes audio through Web Audio. On iOS, this can silence audio because the native HLS audio track isn't compatible with MediaElementSource in some cases.
+**Effect:** Silent video on iOS Safari when Boost is on.
 
-### Phase 3 — High: Backend Security & Rate Limiting
-**Why:** Auth endpoints unprotected; no rate limiting.
+## Required Behavior
+- With Boost off, videos play natively. No AudioContext or MediaElementSource is created.
+- Create the graph only from a user gesture when Boost is enabled.
+- If Boost was saved as on, apply it on the first play gesture (center button, control bar, video click, or keyboard). Playback must never go silent while waiting.
+- If the context can't reach "running", don't route the video into it.
+- One graph per video element, one path to the speakers. Never close the context while that element is in use; close it on real unmount without breaking StrictMode.
+- Turning Boost off after it was on sets gain to 1.0.
+- Remove client-side intro/outro detection. Keep provider skipTimes.
+- Hide Boost on native HLS (iOS Safari) unless verified to work.
 
-**Tasks:**
-1. Add rate limiting middleware to `/api/auth/login` and `/api/auth/register` in `apps/backend/src/routes.ts`
-2. Add rate limiter to `/api/auth/refresh`
-3. Ensure rate limiter is applied before auth routes (not after)
-4. Add `.dockerignore` file at repo root excluding: `.env`, `node_modules`, `.git`, `*.log`
+## Implementation Plan
 
-**Validation:** Backend unit tests pass; `npx tsc --noEmit`; `npm test`
+### Commit 1: Rewrite audioGraph.ts — lazy graph, no double destination, StrictMode-safe
 
-### Phase 4 — High: Aggregator Configuration & CI
-**Why:** CI is broken; aggregator can't start in production; Docker builds untested.
+**File:** `src/services/audioGraph.ts`
 
-**Tasks:**
-1. Add `AGGREGATOR_SECRET_KEY` and `AGGREGATOR_DB_PASSWORD` to `docker-compose.prod.yml` aggregator env
-2. Remove hardcoded credentials from `alembic.ini` (`sqlalchemy.url` placeholder)
-3. Fix CI workflow (`.github/workflows/ci.yml`):
-   - Add `npm ci` before lint/typecheck/test in both backend and frontend jobs
-   - Add `STREAM_PROXY_ALLOWED_HOSTS` and `STREAM_PROXY_ALLOWED_REFERRER_HOSTS` (including `playeng.animeapps.top`) to CI env
-   - Add `MIRURO_ENABLED=true` to CI env
-   - Change `Dockerfile.dev` → `Dockerfile` in production-build job
-   - Add `docker compose -f docker-compose.prod.yml config --quiet` validation step
-   - Add E2E test execution step (Playwright)
-   - Remove `--ignore=tests/test_stage5_coverage.py` from aggregator test command
-4. Add health checks to all compose services (backend, frontend, aggregator, sidecars)
-5. Remove `.dockerignore` violations (ensure `.env` not copied into images)
+Changes:
+1. Remove `ensureAudioContext()` entirely (no extra context).
+2. Add `createAudioGraph(video, boostEnabled)`:
+   - If boostEnabled is false, return null (no graph created, native playback).
+   - Create AudioContext, attempt `ctx.resume()`.
+   - If ctx.state !== 'running' after resume attempt, don't create source node — return null.
+   - Create MediaElementSource only if context is running.
+   - Wiring: `source → gain → destination` ONLY. Analysis branch: `source → analyser` (no destination connection). Analyser is read-only for skip detection (now removed, but keep for future).
+   - Track graph in WeakMap.
+   - Track mount generation for StrictMode safety.
+3. Add `destroyGraph(video, generation)`:
+   - Only destroy if generation matches (StrictMode: cleanup's generation != new mount's generation).
+   - Use `setTimeout` to defer destruction, allowing re-mount to cancel it.
+4. Add `applyBoost(graph, enabled)`:
+   - If enabled: set gain to 1.5.
+   - If disabled: set gain to 1.0.
+   - If graph is null (context couldn't run), no-op.
+5. Add `isGraphActive(video)` to check if a graph exists.
 
-**Validation:** CI workflow YAML valid; `docker compose -f docker-compose.prod.yml config` succeeds; aggregator tests pass
+**StrictMode safety pattern:**
+```
+const mountGeneration = useRef(0);
+useEffect(() => {
+  const gen = ++mountGeneration.current;
+  // ... create graph if needed ...
+  return () => {
+    // Deferred destroy: if re-mount happens before this runs,
+    // the new mount increments generation and cancels destroy.
+    const destroyGen = gen;
+    setTimeout(() => {
+      if (mountGeneration.current === destroyGen) {
+        destroyGraph(videoEl, destroyGen);
+      }
+    }, 0);
+  };
+}, []);
+```
 
-### Phase 5 — Medium: Frontend Cleanup
-**Why:** Dead code, duplicate components, unused imports reduce maintainability.
+### Commit 2: Rewrite VideoPlayer audio section — lazy graph, pending boost
 
-**Tasks:**
-1. Remove unused components: `Button.tsx`, `Card.tsx`, `Input.tsx` from `components/ui/` (or repurpose them to use Kuro design tokens if needed)
-2. Remove duplicate CSS: delete second `.kuro-button` and `.kuro-tabs` definitions; keep first
-3. Fix `--kuro-border` variable: use `#252936` (the intended value) and remove the earlier `rgba(255,255,255,.08)` definition
-4. Remove unused imports: `Outlet` from `KuroShell.tsx`, `CardGridSkeleton` from `HomePage.tsx`
-5. Add `prefers-reduced-motion` override for hero carousel auto-rotation
-6. Fix `app.css` body: ensure `overflow-x: hidden` and `min-width: 320px` are present
+**File:** `src/components/player/VideoPlayer.tsx`
 
-**Validation:** `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`
+Changes:
+1. Remove `useEffect` that creates graph on mount (lines 634-654).
+2. Add state: `pendingBoost` (boolean) — true if audioBoost was saved as on.
+3. Add effect: when `audioBoost` changes to true:
+   - If graph doesn't exist, set `pendingBoost = true` (don't create yet).
+   - If graph exists, apply boost.
+4. Add function `applyPendingBoost()`:
+   - Called on user gestures (play, video click, keyboard, control bar).
+   - If pendingBoost is true, create graph + apply boost, set pendingBoost = false.
+5. Add `resumeAudio()` call on all user gesture handlers.
+6. When `audioBoost` changes to false:
+   - If graph exists, set gain to 1.0.
+   - Don't destroy graph (keep for re-enabling).
+7. Remove `detectSkipTimes` import and usage (lines 676-697).
+8. Remove `detectedSkipTimes` state (keep `providerSkipTimes` only).
+9. Hide Boost toggle when `nativeHls` is true (iOS Safari).
 
-### Phase 6 — Medium: Backend Code Quality
-**Why:** Missing error boundaries, no source deduplication, no health tracking.
+**User gesture handlers to update:**
+- `handleVideoClick` (line 844): add `applyPendingBoost()` + `resumeAudio()`
+- Central play button onClick (line 1126): add `applyPendingBoost()` + `resumeAudio()`
+- Control bar play button (line 1177): add `applyPendingBoost()` + `resumeAudio()`
+- Keyboard Space/KeyK (line 982): add `applyPendingBoost()` + `resumeAudio()`
 
-**Tasks:**
-1. Add try/catch around `getPopular()` database operations; return graceful degradation on error
-2. Add source deduplication in `usePlayerStore.setSources()` (frontend) — deduplicate by URL
-3. Gate view tracking: only increment `viewCount`/`ViewEvent` on non-bot requests (check `User-Agent` or require auth)
-4. Add rate limiting to `/api/auth/register` endpoint
+### Commit 3: Remove audioFingerprint.ts and update imports
 
-**Validation:** Backend `npx tsc --noEmit`, `npm test`
+**File:** `src/services/audioFingerprint.ts` — DELETE entirely
+**File:** `src/components/player/VideoPlayer.tsx` — Remove `detectSkipTimes` import and useEffect
 
-### Phase 7 — Low: Aggregator Improvements
-**Why:** Security and reliability improvements.
+### Commit 4: Update useHls.ts to expose nativeHls
 
-**Tasks:**
-1. Remove `AGGREGATOR_ALLOW_PRIVILEGED_DB_FALLBACK` env var support entirely (or ensure it's never honored)
-2. Add `AGGREGATOR_SECRET_KEY` minimum length validation (>= 32 chars)
-3. Ensure `alembic.ini` does not contain credentials (use env var only)
-4. Add cache invalidation tests for provider config changes
-5. Add deadline validation: ensure `deadlineMs > timeoutMs`
+**File:** `src/components/player/useHls.ts`
+- Add `nativeHls: boolean` to `UseHlsResult` interface
+- Return `nativeHls` from the hook (currently computed but not returned)
 
-**Validation:** Aggregator `pytest`; `validate_config()` passes in production mode
+### Commit 5: Add tests
 
-### Phase 8 — Low: Dead Code Removal
-**Why:** Unused components and dead CSS reduce maintainability.
+**New file:** `src/services/audioGraph.test.ts`
+- Test: no AudioContext created when boost is off
+- Test: graph created only when boost enabled + user gesture
+- Test: context that can't reach "running" doesn't create source node
+- Test: turning boost off sets gain to 1.0
+- Test: StrictMode double-mount doesn't fail
 
-**Tasks:**
-1. Remove `Button.tsx`, `Card.tsx`, `Input.tsx` from `components/ui/` (confirmed unused via grep)
-2. Remove duplicate CSS blocks in `app.css`
-3. Remove unused imports across all files
-4. Remove hardcoded `warren:placeholder` from `alembic.ini`
+**New file:** `src/components/player/VideoPlayer.audio.test.tsx`
+- Test: audio plays natively when boost is off
+- Test: boost applies on first play gesture
+- Test: boost hidden on native HLS
 
-**Validation:** `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`
+### Commit 6: Run verification
+- `npx tsc --noEmit --skipLibCheck`
+- `npx oxlint src`
+- `npx vitest run`
+- `npm run build`
 
-### Phase 9 — Final Verification
-**Why:** Ensure all changes work together.
+## Files to Change
 
-**Tasks:**
-1. Run full frontend test suite: `npm test --workspace=apps/frontend`
-2. Run full backend test suite: `npm test --workspace=apps/backend`
-3. Run full aggregator test suite: `python -m pytest tests/`
-4. Run TypeScript checks: `npm run typecheck` (frontend), `npx tsc --noEmit` (backend)
-5. Run lint: `npm run lint` (frontend), `npm run lint` (backend)
-6. Run production build: `npm run build:frontend`
-7. Validate Docker Compose: `docker compose -f docker-compose.prod.yml config --quiet`
-8. Inspect full diff: `git diff --stat`, `git diff`
-9. Commit and push to `origin/main`
+| File | Action | Description |
+|------|--------|-------------|
+| `src/services/audioGraph.ts` | Rewrite | Lazy graph creation, no double destination, StrictMode-safe, remove ensureAudioContext |
+| `src/services/audioFingerprint.ts` | Delete | Remove client-side skip detection |
+| `src/components/player/VideoPlayer.tsx` | Modify | Lazy boost, pending boost, remove detectSkipTimes, hide boost on native HLS |
+| `src/components/player/useHls.ts` | Modify | Expose nativeHls flag |
+| `src/services/audioGraph.test.ts` | Create | Audio graph unit tests |
+| `src/components/player/VideoPlayer.audio.test.tsx` | Create | VideoPlayer audio integration tests |
 
----
+## Key Design Decisions
 
-## Validation Plan (per phase)
+1. **Lazy graph creation**: The graph is only created when the user enables Boost. Until then, audio plays natively through the `<video>` element.
 
-Each phase must pass before proceeding:
-- **TypeScript:** `npx tsc --noEmit` (backend), `npm run typecheck` (frontend)
-- **Lint:** `npm run lint` (both)
-- **Tests:** `npm test` (both), `python -m pytest tests/` (aggregator)
-- **Build:** `npm run build` (frontend)
-- **Compose:** `docker compose -f docker-compose.prod.yml config --quiet`
+2. **Pending boost**: If Boost was saved as on (from localStorage/store), we don't create the graph immediately. Instead, we set `pendingBoost = true` and wait for the first user gesture (play, click, keyboard). On that gesture, we create the graph and apply boost.
 
-## Rollback Strategy
-- Each phase is committed separately with a descriptive message
-- If a phase fails validation, revert that commit and investigate
-- No force-push; use `git revert <commit>` for rollbacks
+3. **StrictMode safety**: Use a mount generation counter. On cleanup, schedule destruction with `setTimeout(0)`. If a re-mount happens (StrictMode), the new mount increments the generation, and the scheduled destruction checks if the generation still matches before destroying.
 
-## Open Questions (Resolved)
-1. Should `Button.tsx`, `Card.tsx`, `Input.tsx` be repurposed to use Kuro tokens or removed entirely? → **Remove entirely** (confirmed unused via grep; use Kuro CSS classes instead)
-2. Should the `Comment` model be fully implemented (backend + frontend) or removed? → **Implement fully** (backend Comment model + API routes + frontend CommentSection integration)
-3. Should Sub/Dub audio tabs be removed since backend doesn't populate the field? → **Implement backend audio detection** (backend must populate `StreamSource.audio` field)
-4. Should Day/Week/Month popularity tabs be removed since AniList lacks time-windowed data? → **Implement via backend view tracking** (use ViewEvent table with time-windowed filtering)
+4. **Single destination**: Only `gain → ctx.destination`. The analyser is connected to the source for reading (analysis) but NOT to destination. This prevents double audio.
 
-## Implementation-Ready Summary
-All open questions resolved. The plan now specifies:
-- **Phase 1:** Route ordering fix, dependency fixes, CSS deduplication
-- **Phase 2:** Database migration sync (all missing models/fields)
-- **Phase 3:** Rate limiting on auth endpoints, .dockerignore
-- **Phase 4:** Aggregator CI configuration, health checks
-- **Phase 5:** Frontend cleanup (remove dead code, duplicate CSS)
-- **Phase 6:** Backend code quality (error handling, source dedup, view tracking gating)
-- **Phase 7:** Aggregator improvements (secrets, cache tests, deadline validation)
-- **Phase 8:** Dead code removal (unused components, hardcoded credentials)
-- **Phase 9:** Final verification (all tests, build, compose validation, commit & push)
+5. **No context close on StrictMode**: The context is only closed on real unmount (when the component is actually removed from the tree, not during StrictMode's fake unmount).
 
-### Key Implementation Details Added
+6. **Native HLS check**: On iOS Safari, native HLS is used. Boost is hidden in the UI when `nativeHls` is true, because `createMediaElementSource` may not work correctly with native HLS audio tracks.
 
-#### Comments Feature (Phase 2 + Phase 3)
-- **Backend:** Create `Comment` Prisma model, migration, `GET/POST /api/anime/:id/comments` routes
-- **Frontend:** Wire `CommentSection.tsx` to real API; add `listComments()` and `createComment()` to `api.ts`
-- **Tests:** Add backend comment controller tests; add frontend CommentSection tests
+## Validation Plan
+- `npx tsc --noEmit --skipLibCheck` — 0 errors
+- `npx oxlint src` — 0 warnings, 0 errors
+- `npx vitest run` — all tests pass
+- `npm run build` — success
+- Manual testing: play video with Boost off (should have audio), enable Boost (should have audio + boost), toggle Boost off (gain → 1.0), StrictMode (no errors)
 
-#### Audio Detection (Phase 3 + Phase 6)
-- **Backend:** Modify `getAnilistEpisodeSources` to detect audio type per source and populate `StreamSource.audio`
-- **Frontend:** Enable Sub/Dub tabs in `HomePage.tsx` Latest Episodes section
-- **Tests:** Add backend tests verifying audio field population
-
-#### Time-Windowed Popularity (Phase 3 + Phase 6)
-- **Backend:** Implement `getPopular(window)` using ViewEvent table filtered by time window
-- **Frontend:** Enable Day/Week/Month tabs in `HomePage.tsx` Top Anime section
-- **Tests:** Add backend tests for time-windowed popularity queries
-
-#### Dead Code Removal (Phase 5 + Phase 8)
-- Remove `Button.tsx`, `Card.tsx`, `Input.tsx` from `components/ui/`
-- Remove duplicate CSS blocks in `app.css`
-- Remove unused imports across all files
-- Remove hardcoded `warren:placeholder` from `alembic.ini`
+## What Cannot Be Verified
+- Actual audio audibility (requires browser with speakers/headphones)
+- iOS Safari native HLS + Boost compatibility (requires physical iOS device)
+- Browser autoplay policy behavior (requires real browser interaction)

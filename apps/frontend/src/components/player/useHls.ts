@@ -23,6 +23,7 @@ interface UseHlsResult {
   currentLevel: number;
   setLevel: (level: number) => void;
   isSupported: boolean;
+  nativeHls: boolean;
   error: Error | null;
   recover: () => void;
   subtitleTracks: SubtitleTrackInfo[];
@@ -111,6 +112,8 @@ export function useHls(
     ? JSON.stringify([config.referrer ?? '', config.headers ?? null, config.isM3U8 ?? null])
     : '';
 
+  const nativeHls = videoElement?.canPlayType('application/vnd.apple.mpegurl') === 'probably';
+
   useEffect(() => {
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -140,8 +143,6 @@ export function useHls(
         videoElement.load();
       };
     }
-
-    const nativeHls = videoElement.canPlayType('application/vnd.apple.mpegurl');
 
     if (isSupported) {
       const hls = new Hls({
@@ -368,13 +369,14 @@ export function useHls(
     }
   };
 
-  return useMemo(
+    return useMemo(
     () => ({
       hls: hlsInstance,
       levels,
       currentLevel,
       setLevel,
       isSupported,
+      nativeHls,
       error,
       recover,
       subtitleTracks,
@@ -382,6 +384,6 @@ export function useHls(
       setSubtitleTrack,
       setAudioTrack,
     }),
-    [hlsInstance, levels, currentLevel, error, subtitleTracks, audioTracks]
+    [hlsInstance, levels, currentLevel, error, subtitleTracks, audioTracks, nativeHls]
   );
 }
